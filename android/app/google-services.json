@@ -14,12 +14,16 @@
       },
       "oauth_client": [
         {
-          "client_id": "1097230695627-5r06dogt0766gv0m2q60ldd0hhp61bo0.apps.googleusercontent.com",
+          "client_id": "1097230695627-it23hl9fuh62tnlh2v7kt2q1bf1lpcsk.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.tubearena.app",
-            "certificate_hash": "d439ea327eea203e9c6b237e2fee85c2b627a5c5"
+            "certificate_hash": "373a19b15ce1a60e68f0d4e2b937b6ebeac6dec1"
           }
+        },
+        {
+          "client_id": "1097230695627-dtdgldj4sifdld7bfjg3qm3bb20d6fc7.apps.googleusercontent.com",
+          "client_type": 3
         }
       ],
       "api_key": [
