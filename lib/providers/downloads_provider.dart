@@ -954,15 +954,29 @@ class DownloadsProvider extends ChangeNotifier {
     _notifyIfAlive();
   }
 
-  /// Removes selected records without deleting their files.
-  void removeSelected() {
+  /// Removes selected records without deleting completed files.
+  ///
+  /// Active downloads are stopped and their partial files are cleaned before
+  /// their records are removed. If a task cannot stop within the bounded wait,
+  /// its record remains visible so a later retry cannot orphan a live writer.
+  Future<void> removeSelected() async {
+    var changed = false;
     for (final id in _selectedIds.toList()) {
       final entry = byId(id);
-      if (entry != null && entry.isActive) unawaited(cancel(id));
+      if (entry != null) {
+        if (entry.isActive || _running.contains(id)) {
+          final stopped = await _stop(entry, DownloadStatus.canceled);
+          if (!stopped) continue;
+        }
+        if (entry.status != DownloadStatus.completed) {
+          await _deleteParts(entry);
+        }
+        _items.removeWhere((item) => item.id == id);
+      }
+      _selectedIds.remove(id);
+      changed = true;
     }
-    _items.removeWhere((item) => _selectedIds.contains(item.id));
-    _selectedIds.clear();
-    _changed();
+    if (changed) _changed();
   }
 
   /// Removes a record from the list. With [deleteFile], also deletes its file

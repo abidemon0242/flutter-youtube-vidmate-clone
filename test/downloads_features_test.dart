@@ -183,6 +183,40 @@ void main() {
   Future<DownloadEntry> start(DownloadsProvider provider, {DownloadOption option = _muxed, String title = 'Video'}) =>
       provider.start(videoId: 'abcdefghijk', title: title, channelName: 'Channel', thumbnailUrl: '', option: option);
 
+  group('download selection removal', () {
+    test('waits for an active download to stop before removing its record', () async {
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(source);
+      final entry = await start(provider);
+      await _waitFor(() => entry.receivedBytes == 500);
+
+      provider.toggleSelection(entry.id);
+      await provider.removeSelected();
+
+      expect(provider.items, isEmpty);
+      expect(provider.selectedIds, isEmpty);
+      expect(await File(entry.singlePartPath).exists(), isFalse);
+      expect(await File(entry.savedPath).exists(), isFalse);
+      await provider.flushSaves();
+      final stateFile = File('${tubeArena.path}/downloads.json');
+      if (await stateFile.exists()) {
+        expect(jsonDecode(await stateFile.readAsString()), isEmpty);
+      }
+    });
+
+    test('keeps a completed file when its record is removed', () async {
+      final provider = makeProvider(_Source({18: List.filled(100, 1)}));
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+
+      provider.toggleSelection(entry.id);
+      await provider.removeSelected();
+
+      expect(provider.items, isEmpty);
+      expect(await File(entry.savedPath).exists(), isTrue);
+    });
+  });
+
   group('download persistence recovery', () {
     test('a failed save does not block the next save', () async {
       var failWrites = false;
