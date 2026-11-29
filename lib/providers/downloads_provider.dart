@@ -970,6 +970,8 @@ class DownloadsProvider extends ChangeNotifier {
         }
         if (entry.status != DownloadStatus.completed) {
           await _deleteParts(entry);
+          // A merge/transcode may have left a partial output at the final path.
+          await _deleteManaged(entry.savedPath);
         }
         _items.removeWhere((item) => item.id == id);
       }
