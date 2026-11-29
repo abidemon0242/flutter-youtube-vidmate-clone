@@ -224,11 +224,7 @@ jobs:
           emulator-boot-timeout: 1200
           disable-animations: true
           script: |
-            flutter drive \
-              --driver=test_driver/integration_test.dart \
-              --target=integration_test/auth_emulator_test.dart \
-              -d emulator-5554 \
-              --dart-define=GOOGLE_SERVER_CLIENT_ID="$GOOGLE_SERVER_CLIENT_ID"
+            flutter drive --driver=test_driver/integration_test.dart --target=integration_test/auth_emulator_test.dart -d emulator-5554 --dart-define=GOOGLE_SERVER_CLIENT_ID="$GOOGLE_SERVER_CLIENT_ID"
 
       - name: Show Auth Emulator logs on failure
         if: failure()
