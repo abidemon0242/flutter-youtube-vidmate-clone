@@ -90,7 +90,8 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.android
-          echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          # Normalize accidental whitespace from copied GitHub secret values.
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > ~/.android/debug.keystore
           chmod 600 ~/.android/debug.keystore
           echo "Persistent debug keystore configured."
         env:
