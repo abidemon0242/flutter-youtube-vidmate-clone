@@ -183,7 +183,6 @@ void main() {
   Future<DownloadEntry> start(DownloadsProvider provider, {DownloadOption option = _muxed, String title = 'Video'}) =>
       provider.start(videoId: 'abcdefghijk', title: title, channelName: 'Channel', thumbnailUrl: '', option: option);
 
-
   group('single download removal and recovery', () {
     test('removing an unfinished download while keeping files removes partial data', () async {
       final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
@@ -209,9 +208,7 @@ void main() {
       final restarted = await start(provider);
 
       expect(identical(restarted, first), isTrue);
-      await _waitFor(
-        () => restarted.status == DownloadStatus.completed && File(restarted.savedPath).existsSync(),
-      );
+      await _waitFor(() => restarted.status == DownloadStatus.completed && File(restarted.savedPath).existsSync());
       expect(source.starts, [0, 0]);
       expect(await File(restarted.savedPath).exists(), isTrue);
     });

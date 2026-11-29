@@ -166,7 +166,6 @@ void main() {
     restored.dispose();
   });
 
-
   test('a protected Short can be re-downloaded after its file is removed', () async {
     await provider.setShortsLimit(1);
     final first = await start('protected-recovery', isShort: true);
@@ -178,9 +177,7 @@ void main() {
     final restarted = await start('protected-recovery', isShort: true);
 
     expect(identical(restarted, first), isTrue);
-    await _waitFor(
-      () => restarted.status == DownloadStatus.completed && File(restarted.savedPath).existsSync(),
-    );
+    await _waitFor(() => restarted.status == DownloadStatus.completed && File(restarted.savedPath).existsSync());
     expect(restarted.isProtected, isTrue);
     expect(restarted.savedPath, protectedPath);
   });
