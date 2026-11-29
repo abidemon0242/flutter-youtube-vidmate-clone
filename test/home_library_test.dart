@@ -73,6 +73,21 @@ void main() {
     expect(await secondService.isSaved(second), isTrue);
   });
 
+  test('concurrent legacy migration and removal cannot restore a removed bookmark', () async {
+    final item = video('abcdefghijk');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('saved_video_${item.youtubeId}', true);
+
+    await Future.wait([
+      HomeLibraryService().isSaved(item),
+      HomeLibraryService().removeSaved(item),
+    ]);
+
+    expect(await HomeLibraryService().isSaved(item), isFalse);
+    expect(await HomeLibraryService().watchLater(), isEmpty);
+    expect(prefs.getBool('saved_video_${item.youtubeId}'), isFalse);
+  });
+
   test('history is newest first and does not duplicate a video', () async {
     final first = video('abcdefghijk');
     final second = video('lmnopqrstuv');

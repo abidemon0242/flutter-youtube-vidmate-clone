@@ -15,9 +15,9 @@ class HomeLibraryService {
   // so simultaneous history/bookmark updates cannot overwrite each other.
   static Future<void> _mutationChain = Future<void>.value();
 
-  static Future<void> _serialize(Future<void> Function() action) {
+  static Future<T> _serialize<T>(Future<T> Function() action) {
     final next = _mutationChain.catchError((Object _) {}).then((_) => action());
-    _mutationChain = next;
+    _mutationChain = next.then<void>((_) {});
     return next;
   }
 
@@ -32,15 +32,21 @@ class HomeLibraryService {
     await _write(_historyKey, items.take(historyLimit).toList());
   });
 
-  Future<bool> isSaved(VideoModel video) async {
+  Future<bool> isSaved(VideoModel video) => _serialize(() async {
     final items = await watchLater();
     if (items.any((item) => item.id == video.id)) return true;
+
     // Migrate bookmarks created by the earlier per-video preference format.
+    // Keep the legacy read and JSON write in the same serialized operation as
+    // removal so an old flag cannot resurrect a bookmark after it was removed.
     final legacyKey = 'saved_video_${video.youtubeId ?? video.id}';
     final legacySaved = (await SharedPreferences.getInstance()).getBool(legacyKey) ?? false;
-    if (legacySaved) await setSaved(video, true);
+    if (legacySaved) {
+      items.insert(0, video);
+      await _write(_savedKey, items);
+    }
     return legacySaved;
-  }
+  });
 
   Future<void> setSaved(VideoModel video, bool saved) => _serialize(() async {
     final items = await watchLater();
