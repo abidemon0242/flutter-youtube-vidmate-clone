@@ -43,6 +43,7 @@ class HomeLibraryService {
     final items = await watchLater();
     items.removeWhere((item) => item.id == video.id);
     await _write(_savedKey, items);
+    await (await SharedPreferences.getInstance()).setBool('saved_video_${video.youtubeId ?? video.id}', false);
   }
 
   Future<void> clearHistory() async {

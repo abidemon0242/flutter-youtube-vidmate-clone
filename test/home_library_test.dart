@@ -35,6 +35,18 @@ void main() {
     expect(await library.isSaved(item), isFalse);
   });
 
+  test('removeSaved also clears the legacy bookmark flag', () async {
+    final item = video('abcdefghijk');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('saved_video_${item.youtubeId}', true);
+
+    await library.removeSaved(item);
+
+    expect(await library.isSaved(item), isFalse);
+    expect(await library.watchLater(), isEmpty);
+    expect(prefs.getBool('saved_video_${item.youtubeId}'), isFalse);
+  });
+
   test('history is newest first and does not duplicate a video', () async {
     final first = video('abcdefghijk');
     final second = video('lmnopqrstuv');
