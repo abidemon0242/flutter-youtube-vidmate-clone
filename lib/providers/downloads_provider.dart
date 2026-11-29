@@ -537,7 +537,6 @@ class DownloadsProvider extends ChangeNotifier {
     required bool needsMerge,
     int estimatedOutputBytes = 0,
   }) async {
-    final resolver = _freeSpace;
     final needed = estimateRequiredBytes(
       streamBytes,
       needsMerge: needsMerge,

@@ -70,7 +70,6 @@ class MethodChannelDownloadNotifier implements DownloadNotifier {
     }
   }
 
-  @override
   Future<void> _requestNotificationPermission() async {
     if (_askedPermission || !Platform.isAndroid) return;
     _askedPermission = true;
