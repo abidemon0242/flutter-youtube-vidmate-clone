@@ -198,6 +198,18 @@ void main() {
       expect(await File(entry.savedPath).exists(), isFalse);
     });
 
+    test('removing a completed download while keeping files preserves the output', () async {
+      final provider = makeProvider(_Source({18: List.filled(100, 3)}));
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+
+      final deleted = await provider.remove(entry, deleteFile: false);
+
+      expect(deleted, isFalse);
+      expect(provider.items, isEmpty);
+      expect(await File(entry.savedPath).exists(), isTrue);
+    });
+
     test('restarts a completed download when its output was deleted externally', () async {
       final source = _Source({18: List.filled(100, 7)});
       final provider = makeProvider(source);
