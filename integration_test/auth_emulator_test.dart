@@ -11,7 +11,10 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('Firebase Auth SDK completes Google credential and email-link sign-in', (tester) async {
-    await Firebase.initializeApp(
+    // Use a named app so this isolated test never collides with Android's
+    // default Firebase app registered by the host/test environment.
+    final firebaseApp = await Firebase.initializeApp(
+      name: 'auth-emulator-test',
       options: const FirebaseOptions(
         apiKey: 'fake-api-key',
         appId: '1:123456789:android:abcdef0123456789',
@@ -20,11 +23,12 @@ void main() {
       ),
     );
 
-    final firebaseAuth = FirebaseAuth.instance;
+    final firebaseAuth = FirebaseAuth.instanceFor(app: firebaseApp);
     await firebaseAuth.useAuthEmulator('10.0.2.2', 9099);
     await firebaseAuth.signOut();
 
     final service = GoogleAuthService(
+      firebaseAuth: firebaseAuth,
       googleIdTokenProvider: () async => jsonEncode({
         'sub': 'tube-arena-google-emulator-user',
         'email': 'google-emulator@example.test',

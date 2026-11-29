@@ -5,10 +5,16 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class GoogleAuthService extends ChangeNotifier {
-  GoogleAuthService({@visibleForTesting Future<String?> Function()? googleIdTokenProvider})
-    : _googleIdTokenProvider = googleIdTokenProvider;
+  GoogleAuthService({
+    @visibleForTesting Future<String?> Function()? googleIdTokenProvider,
+    @visibleForTesting FirebaseAuth? firebaseAuth,
+  }) : _googleIdTokenProvider = googleIdTokenProvider,
+       _firebaseAuth = firebaseAuth;
 
   final Future<String?> Function()? _googleIdTokenProvider;
+  final FirebaseAuth? _firebaseAuth;
+
+  FirebaseAuth get _auth => _firebaseAuth ?? FirebaseAuth.instance;
   bool _initialized = false;
   bool _googleInitialized = false;
   bool _busy = false;
@@ -24,7 +30,7 @@ class GoogleAuthService extends ChangeNotifier {
   String? get configurationError => _configurationError;
   String? get googleConfigurationError => _googleConfigurationError;
   String? get lastError => _lastError;
-  User? get currentUser => _initialized ? FirebaseAuth.instance.currentUser : null;
+  User? get currentUser => _initialized ? _auth.currentUser : null;
 
   void _clearLastError() {
     _lastError = null;
@@ -75,7 +81,7 @@ class GoogleAuthService extends ChangeNotifier {
     _clearLastError();
     notifyListeners();
     try {
-      await FirebaseAuth.instance.sendSignInLinkToEmail(
+      await _auth.sendSignInLinkToEmail(
         email: email.trim(),
         actionCodeSettings: ActionCodeSettings(
           url: 'https://tube-arena-261114-106732.firebaseapp.com',
@@ -102,14 +108,14 @@ class GoogleAuthService extends ChangeNotifier {
 
   /// Completes a passwordless sign-in when the app is opened from the email link.
   Future<void> completeEmailSignInLink(String link) async {
-    if (!_initialized || !FirebaseAuth.instance.isSignInWithEmailLink(link)) return;
+    if (!_initialized || !_auth.isSignInWithEmailLink(link)) return;
     final preferences = await SharedPreferences.getInstance();
     final email = preferences.getString(_pendingEmailKey);
     if (email == null || email.isEmpty) {
       throw StateError('Open the sign-in link on the same device where you requested it.');
     }
     try {
-      await FirebaseAuth.instance.signInWithEmailLink(email: email, emailLink: link);
+      await _auth.signInWithEmailLink(email: email, emailLink: link);
       await preferences.remove(_pendingEmailKey);
       _lastError = null;
     } on FirebaseAuthException catch (error) {
@@ -135,7 +141,7 @@ class GoogleAuthService extends ChangeNotifier {
         throw StateError('Google did not return an ID token. Check the Firebase OAuth configuration.');
       }
       final credential = GoogleAuthProvider.credential(idToken: idToken);
-      await FirebaseAuth.instance.signInWithCredential(credential);
+      await _auth.signInWithCredential(credential);
       _lastError = null;
     } on GoogleSignInException catch (error) {
       final message = mapGoogleSignInError(error);
@@ -227,7 +233,7 @@ class GoogleAuthService extends ChangeNotifier {
       try {
         await GoogleSignIn.instance.signOut();
       } finally {
-        await FirebaseAuth.instance.signOut();
+        await _auth.signOut();
       }
     } catch (error) {
       _lastError = 'Sign-out failed: $error';
