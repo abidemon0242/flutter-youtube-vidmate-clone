@@ -78,10 +78,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('saved_video_${item.youtubeId}', true);
 
-    await Future.wait([
-      HomeLibraryService().isSaved(item),
-      HomeLibraryService().removeSaved(item),
-    ]);
+    await Future.wait([HomeLibraryService().isSaved(item), HomeLibraryService().removeSaved(item)]);
 
     expect(await HomeLibraryService().isSaved(item), isFalse);
     expect(await HomeLibraryService().watchLater(), isEmpty);
