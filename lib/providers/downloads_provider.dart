@@ -251,7 +251,7 @@ class DownloadsProvider extends ChangeNotifier {
   bool get wifiOnly => _wifiOnly;
 
   /// True when queued downloads are held back until Wi-Fi is available.
-  bool get waitingForWifi => _wifiOnly && _onWifi == false;
+  bool get waitingForWifi => _wifiOnly && _onWifi != true;
 
   /// Maximum number of retained Shorts; null means no count-based limit.
   int? get shortsLimit => _shortsLimit;

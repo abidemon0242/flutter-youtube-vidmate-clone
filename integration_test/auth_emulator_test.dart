@@ -37,6 +37,8 @@ void main() {
     );
     await service.initialize();
     expect(service.isConfigured, isTrue);
+    var serviceNotifications = 0;
+    service.addListener(() => serviceNotifications++);
 
     // Exercise the same GoogleAuthProvider.credential -> signInWithCredential
     // exchange used in production, with an emulator-only mock ID token.
@@ -71,8 +73,17 @@ void main() {
     });
 
     expect(firebaseAuth.isSignInWithEmailLink(emailLink.toString()), isTrue);
-    await service.completeEmailSignInLink(emailLink.toString());
+    final notificationsBeforeCompletion = serviceNotifications;
+    // App links can be delivered through both the cold-start and live-link
+    // paths; ensure duplicate delivery redeems the one-time action code once.
+    await Future.wait([
+      service.completeEmailSignInLink(emailLink.toString()),
+      service.completeEmailSignInLink(emailLink.toString()),
+    ]);
     expect(service.currentUser?.email, email);
+    expect(serviceNotifications, greaterThan(notificationsBeforeCompletion));
+    // A later duplicate of the already redeemed link is harmless.
+    await service.completeEmailSignInLink(emailLink.toString());
     await firebaseAuth.signOut();
   }, timeout: const Timeout(Duration(minutes: 3)));
 }

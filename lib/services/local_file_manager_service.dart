@@ -368,17 +368,20 @@ class LocalFileManagerService {
   Future<int> getTotalStorageSize() async {
     try {
       await initialize();
-      final downloadsDirectory = Directory('${_baseDirectory.path}/Downloads');
-      if (!await downloadsDirectory.exists() || !await _isManagedDirectory(downloadsDirectory)) {
-        return 0;
-      }
-      final items = downloadsDirectory.listSync(recursive: true, followLinks: false);
+      if (!await _baseDirectory.exists()) return 0;
+      // Downloads are stored in sibling folders (Videos, Audio, Shorts and
+      // Important Shorts), and users can move them into custom Library folders.
+      // Scan the whole managed Tube Arena directory rather than only /Downloads.
+      final items = _baseDirectory.listSync(recursive: true, followLinks: false);
       int totalSize = 0;
       for (final item in items) {
-        if (item is File) {
-          final name = item.uri.pathSegments.last;
-          if (name.startsWith('.') || _hiddenSuffixes.any(name.endsWith)) continue;
+        if (item is! File) continue; // Do not follow symbolic links.
+        final name = item.uri.pathSegments.last;
+        if (name.startsWith('.') || _hiddenSuffixes.any(name.endsWith)) continue;
+        try {
           totalSize += item.lengthSync();
+        } on FileSystemException {
+          // A file may be removed while the storage total is being calculated.
         }
       }
       logger.i('Total storage size: ${(totalSize / (1024 * 1024)).toStringAsFixed(2)} MB');

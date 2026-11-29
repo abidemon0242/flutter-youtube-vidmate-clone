@@ -47,6 +47,7 @@ class _Source implements DownloadSource {
 class _Network implements NetworkMonitor {
   _Network(this.onWifi);
   bool onWifi;
+  bool failCheck = false;
   final _controller = StreamController<bool>.broadcast();
 
   void set(bool value) {
@@ -55,7 +56,10 @@ class _Network implements NetworkMonitor {
   }
 
   @override
-  Future<bool> isOnWifi() async => onWifi;
+  Future<bool> isOnWifi() async {
+    if (failCheck) throw StateError('network state unavailable');
+    return onWifi;
+  }
 
   @override
   Stream<bool> get onWifiChanged => _controller.stream;
@@ -291,14 +295,27 @@ void main() {
       );
     });
 
-    test('storage size excludes hidden and partial files', () async {
+    test('storage size counts all library folders but excludes hidden and partial files', () async {
       final files = LocalFileManagerService.withBaseDirectory(tubeArena);
       await downloads.create(recursive: true);
       await File('${downloads.path}/final.mp4').writeAsBytes(List.filled(10, 1));
       await File('${downloads.path}/active.mp4.part').writeAsBytes(List.filled(90, 1));
       await File('${downloads.path}/.hidden.mp4').writeAsBytes(List.filled(30, 1));
       await File('${downloads.path}/index.tmp').writeAsBytes(List.filled(20, 1));
-      expect(await files.getTotalStorageSize(), 10);
+
+      for (final entry in {
+        'Videos/video.mp4': 20,
+        'Audio/audio.m4a': 30,
+        'Shorts/short.mp4': 40,
+        'Important Shorts/important.mp4': 50,
+        'My Library/kept.mp4': 60,
+      }.entries) {
+        final file = File('${tubeArena.path}/${entry.key}');
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(List.filled(entry.value, 1));
+      }
+
+      expect(await files.getTotalStorageSize(), 210);
     });
 
     test('clear all downloads empties built-in folders but preserves custom folders', () async {
@@ -401,6 +418,23 @@ void main() {
       expect(provider.waitingForWifi, isTrue);
 
       network.set(true);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+      expect(provider.waitingForWifi, isFalse);
+    });
+
+    test('unknown network state does not bypass Wi-Fi-only protection', () async {
+      final network = _Network(false)..failCheck = true;
+      final provider = makeProvider(_Source({18: List.filled(100, 1)}), network: network);
+      await provider.setWifiOnly(true);
+
+      expect(provider.waitingForWifi, isTrue);
+      final entry = await start(provider);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(entry.status, DownloadStatus.queued);
+
+      network
+        ..failCheck = false
+        ..set(true);
       await _waitFor(() => entry.status == DownloadStatus.completed);
       expect(provider.waitingForWifi, isFalse);
     });

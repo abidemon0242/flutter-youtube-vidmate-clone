@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -17,6 +19,11 @@ class GoogleAuthService extends ChangeNotifier {
   FirebaseAuth get _auth => _firebaseAuth ?? FirebaseAuth.instance;
   bool _initialized = false;
   bool _googleInitialized = false;
+  bool _disposed = false;
+  StreamSubscription<User?>? _authStateSubscription;
+  Future<void>? _emailLinkCompletion;
+  String? _activeEmailLink;
+  String? _completedEmailLink;
   bool _busy = false;
   String? _configurationError;
   String? _googleConfigurationError;
@@ -46,6 +53,14 @@ class GoogleAuthService extends ChangeNotifier {
       // remains available when Google-specific configuration is broken.
       _initialized = true;
       _configurationError = null;
+      // Keep the app UI synchronized with Firebase session changes, including
+      // email-link completion, restored sessions and sign-outs.
+      _authStateSubscription ??= _auth.authStateChanges().listen(
+        (_) {
+          if (!_disposed) notifyListeners();
+        },
+        onError: (Object error) => debugPrint('Firebase auth-state stream failed: $error'),
+      );
       try {
         // The Web OAuth client ID is required on Android to request an ID token
         // for Firebase credential exchange. CI injects it from google-services.json.
@@ -107,20 +122,59 @@ class GoogleAuthService extends ChangeNotifier {
   }
 
   /// Completes a passwordless sign-in when the app is opened from the email link.
-  Future<void> completeEmailSignInLink(String link) async {
-    if (!_initialized || !_auth.isSignInWithEmailLink(link)) return;
-    final preferences = await SharedPreferences.getInstance();
-    final email = preferences.getString(_pendingEmailKey);
-    if (email == null || email.isEmpty) {
-      throw StateError('Open the sign-in link on the same device where you requested it.');
+  ///
+  /// Duplicate delivery of the same app link is coalesced so the one-time
+  /// Firebase action code is not redeemed twice.
+  Future<void> completeEmailSignInLink(String link) {
+    if (!_initialized || !_auth.isSignInWithEmailLink(link)) return Future<void>.value();
+    if (_completedEmailLink == link) return Future<void>.value();
+
+    final active = _emailLinkCompletion;
+    if (active != null) {
+      if (_activeEmailLink == link) return active;
+      return active.then((_) => completeEmailSignInLink(link));
     }
+
+    _activeEmailLink = link;
+    late final Future<void> tracked;
+    tracked = _completeEmailSignInLink(link).whenComplete(() {
+      if (identical(_emailLinkCompletion, tracked)) {
+        _emailLinkCompletion = null;
+        _activeEmailLink = null;
+      }
+    });
+    _emailLinkCompletion = tracked;
+    return tracked;
+  }
+
+  Future<void> _completeEmailSignInLink(String link) async {
+    if (_busy) throw StateError('Another authentication operation is already in progress.');
+    _busy = true;
+    _clearLastError();
+    notifyListeners();
     try {
+      final preferences = await SharedPreferences.getInstance();
+      final email = preferences.getString(_pendingEmailKey);
+      if (email == null || email.isEmpty) {
+        _lastError = 'Open the sign-in link on the same device where you requested it.';
+        throw StateError(_lastError!);
+      }
+
       await _auth.signInWithEmailLink(email: email, emailLink: link);
       await preferences.remove(_pendingEmailKey);
+      _completedEmailLink = link;
       _lastError = null;
     } on FirebaseAuthException catch (error) {
       _lastError = mapFirebaseAuthError(error);
       throw StateError(_lastError!);
+    } on StateError {
+      rethrow;
+    } catch (error) {
+      _lastError = 'Could not complete email sign-in: $error';
+      throw StateError(_lastError!);
+    } finally {
+      _busy = false;
+      notifyListeners();
     }
   }
 
@@ -230,11 +284,15 @@ class GoogleAuthService extends ChangeNotifier {
     _clearLastError();
     notifyListeners();
     try {
-      try {
-        await GoogleSignIn.instance.signOut();
-      } finally {
-        await _auth.signOut();
+      if (_googleInitialized) {
+        try {
+          await GoogleSignIn.instance.signOut();
+        } catch (error) {
+          // A Google SDK cleanup problem must not prevent Firebase sign-out.
+          debugPrint('Google SDK sign-out cleanup failed: $error');
+        }
       }
+      await _auth.signOut();
     } catch (error) {
       _lastError = 'Sign-out failed: $error';
       throw StateError(_lastError!);
@@ -242,5 +300,13 @@ class GoogleAuthService extends ChangeNotifier {
       _busy = false;
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    final subscription = _authStateSubscription;
+    if (subscription != null) unawaited(subscription.cancel());
+    super.dispose();
   }
 }
