@@ -453,6 +453,27 @@ class DownloadsProvider extends ChangeNotifier {
     final id = '$videoId-${option.key}${isShort ? '-short' : ''}';
     final existing = byId(id);
     if (existing != null) {
+      // A completed record can outlive a file deleted externally (Files,
+      // Gallery, USB, etc.). Treat a missing or empty output as recoverable
+      // instead of reporting a download that is no longer on the device.
+      if (existing.status == DownloadStatus.completed) {
+        var outputAvailable = false;
+        try {
+          final output = File(existing.savedPath);
+          outputAvailable = await output.exists() && await output.length() > 0;
+        } catch (_) {
+          outputAvailable = false;
+        }
+        if (!outputAvailable) {
+          await _deleteParts(existing);
+          existing
+            ..status = DownloadStatus.failed
+            ..receivedBytes = 0
+            ..totalBytes = existing.option.sizeBytes
+            ..error = 'File was removed from the device.';
+          _changed();
+        }
+      }
       if (existing.canResume) await resume(existing.id);
       return existing;
     }
@@ -623,6 +644,9 @@ class DownloadsProvider extends ChangeNotifier {
     await target.create(recursive: true);
     final source = File(entry.savedPath);
     if (!await source.exists()) return;
+    // A protected Short may already download directly into this folder when
+    // it is resumed. Do not rename it to an unnecessary "(2)" filename.
+    if (source.parent.absolute.path == target.absolute.path) return;
     final destination = _uniquePath(target, safeFileName(entry.title), entry.option.extension);
     await source.rename(destination);
     entry.savedPath = destination;
@@ -672,7 +696,9 @@ class DownloadsProvider extends ChangeNotifier {
     final entry = byId(id);
     if (entry == null || !entry.canResume) return;
     try {
-      if (entry.isShort) await _ensureShortCapacity();
+      // A protected Short already owns a protected slot. It must remain
+      // resumable even when protected Shorts have reached the configured cap.
+      if (entry.isShort && !entry.isProtected) await _ensureShortCapacity();
       entry
         ..status = DownloadStatus.queued
         ..error = null;
@@ -987,9 +1013,13 @@ class DownloadsProvider extends ChangeNotifier {
   Future<bool> remove(DownloadEntry item, {bool deleteFile = true}) async {
     if (item.isActive && !await _stop(item, DownloadStatus.canceled)) return false;
     var fileDeleted = false;
-    if (deleteFile) {
-      await _deleteParts(item);
-      fileDeleted = await _deleteManaged(item.savedPath);
+    // Partial stream files and incomplete FFmpeg output are never user-owned
+    // completed files. Clean them even when the user chooses to keep files.
+    await _deleteParts(item);
+    final preserveCompletedFile = !deleteFile && item.status == DownloadStatus.completed;
+    if (!preserveCompletedFile) {
+      final deleted = await _deleteManaged(item.savedPath);
+      if (deleteFile) fileDeleted = deleted;
     }
     _items.removeWhere((entry) => entry.id == item.id);
     _selectedIds.remove(item.id);

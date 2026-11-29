@@ -292,8 +292,17 @@ class _DownloadTile extends StatelessWidget {
                       case 'share':
                         await shareFile(context, entry.savedPath, title: entry.title, audio: audio);
                       case 'remove':
+                        final wasCompleted = entry.status == DownloadStatus.completed;
                         await downloads.remove(entry, deleteFile: false);
-                        messenger.showSnackBar(const SnackBar(content: Text('Removed from list. The file was kept.')));
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              wasCompleted
+                                  ? 'Removed from list. The completed file was kept.'
+                                  : 'Removed from list. Incomplete download data was deleted.',
+                            ),
+                          ),
+                        );
                       case 'delete':
                         if (!await _confirm(context, 'Delete this download?', entry.title)) return;
                         final deleted = await downloads.remove(entry);

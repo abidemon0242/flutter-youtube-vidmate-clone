@@ -183,6 +183,40 @@ void main() {
   Future<DownloadEntry> start(DownloadsProvider provider, {DownloadOption option = _muxed, String title = 'Video'}) =>
       provider.start(videoId: 'abcdefghijk', title: title, channelName: 'Channel', thumbnailUrl: '', option: option);
 
+
+  group('single download removal and recovery', () {
+    test('removing an unfinished download while keeping files removes partial data', () async {
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(source);
+      final entry = await start(provider);
+      await _waitFor(() => entry.receivedBytes == 500);
+
+      final deleted = await provider.remove(entry, deleteFile: false);
+
+      expect(deleted, isFalse);
+      expect(provider.items, isEmpty);
+      expect(await File(entry.singlePartPath).exists(), isFalse);
+      expect(await File(entry.savedPath).exists(), isFalse);
+    });
+
+    test('restarts a completed download when its output was deleted externally', () async {
+      final source = _Source({18: List.filled(100, 7)});
+      final provider = makeProvider(source);
+      final first = await start(provider);
+      await _waitFor(() => first.status == DownloadStatus.completed);
+      await File(first.savedPath).delete();
+
+      final restarted = await start(provider);
+
+      expect(identical(restarted, first), isTrue);
+      await _waitFor(
+        () => restarted.status == DownloadStatus.completed && File(restarted.savedPath).existsSync(),
+      );
+      expect(source.starts, [0, 0]);
+      expect(await File(restarted.savedPath).exists(), isTrue);
+    });
+  });
+
   group('download selection removal', () {
     test('waits for an active download to stop before removing its record', () async {
       final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();

@@ -297,7 +297,7 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
       final position = old.value.position;
       await old.pause();
       await next.seekTo(position);
-      await next.setPlaybackSpeed(_playbackSpeed);
+      await next.setPlaybackSpeed(_temporaryDoubleSpeed ? 2.0 : _playbackSpeed);
       old.removeListener(_onPlayerChanged);
       next.addListener(_onPlayerChanged);
       setState(() {

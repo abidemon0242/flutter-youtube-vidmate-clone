@@ -166,6 +166,25 @@ void main() {
     restored.dispose();
   });
 
+
+  test('a protected Short can be re-downloaded after its file is removed', () async {
+    await provider.setShortsLimit(1);
+    final first = await start('protected-recovery', isShort: true);
+    await _waitFor(() => first.status == DownloadStatus.completed);
+    await provider.setShortProtected(first.id, true);
+    final protectedPath = first.savedPath;
+    await File(protectedPath).delete();
+
+    final restarted = await start('protected-recovery', isShort: true);
+
+    expect(identical(restarted, first), isTrue);
+    await _waitFor(
+      () => restarted.status == DownloadStatus.completed && File(restarted.savedPath).existsSync(),
+    );
+    expect(restarted.isProtected, isTrue);
+    expect(restarted.savedPath, protectedPath);
+  });
+
   test('unlimited disables count-based replacement', () async {
     await provider.setShortsLimit(null);
     final first = await start('one', isShort: true);
