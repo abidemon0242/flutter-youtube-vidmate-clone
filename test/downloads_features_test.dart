@@ -67,11 +67,15 @@ class _Network implements NetworkMonitor {
 
 class _Notifier implements DownloadNotifier {
   final List<DownloadProgressInfo> progress = [];
+  final List<DownloadProgressInfo> waiting = [];
   final List<({String title, bool success, String? message})> results = [];
   int stops = 0;
 
   @override
   Future<void> showProgress(DownloadProgressInfo info) async => progress.add(info);
+
+  @override
+  Future<void> showWaiting(DownloadProgressInfo info) async => waiting.add(info);
 
   @override
   Future<void> stopProgress() async => stops++;
@@ -476,6 +480,56 @@ void main() {
       expect(entry.error, contains('Not enough storage'));
     });
 
+    test('rechecks remaining storage when resuming a partial download', () async {
+      var free = downloadSpaceReserve + 1000;
+      var checks = 0;
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(
+        source,
+        freeSpace: (_) async {
+          checks++;
+          return free;
+        },
+      );
+      final entry = await start(provider);
+      await _waitFor(() => entry.receivedBytes == 500);
+      await provider.pause(entry.id);
+      expect(entry.status, DownloadStatus.paused);
+
+      free = downloadSpaceReserve + 499;
+      await provider.resume(entry.id);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(checks, 2);
+      expect(entry.error, contains('Not enough storage'));
+      expect(await File(entry.singlePartPath).length(), 500);
+    });
+
+    test('marking a file removed resets progress before a retry', () async {
+      var free = downloadSpaceReserve + 1000;
+      var checks = 0;
+      final provider = makeProvider(
+        _Source({18: List.filled(1000, 1)}),
+        freeSpace: (_) async {
+          checks++;
+          return free;
+        },
+      );
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+      await File(entry.savedPath).delete();
+
+      provider.markFileRemoved(entry.savedPath);
+      expect(entry.status, DownloadStatus.failed);
+      expect(entry.receivedBytes, 0);
+
+      free = downloadSpaceReserve + 999;
+      await provider.retry(entry.id);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+      expect(checks, 2);
+      expect(entry.error, contains('Not enough storage'));
+    });
+
     test('unknown free space never blocks', () async {
       final provider = makeProvider(_Source({18: List.filled(100, 1)}), freeSpace: (_) async => null);
       final entry = await start(provider);
@@ -484,6 +538,29 @@ void main() {
   });
 
   group('Wi-Fi only', () {
+    test('Wi-Fi-only waiting uses a regular notification, not a foreground service', () async {
+      final notifier = _Notifier();
+      final network = _Network(false);
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(source, network: network);
+      await provider.setWifiOnly(true);
+      final controller = DownloadNotificationController(provider, notifier, minInterval: Duration.zero);
+
+      final entry = await start(provider);
+      await _waitFor(() => notifier.waiting.isNotEmpty);
+      expect(entry.status, DownloadStatus.queued);
+      expect(notifier.waiting.last.text, 'Waiting for Wi-Fi');
+      expect(notifier.progress, isEmpty);
+
+      network.set(true);
+      await _waitFor(() => entry.receivedBytes == 500);
+      expect(notifier.progress, isNotEmpty);
+      source.gate!.complete();
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+      expect(notifier.stops, 1);
+      controller.dispose();
+    });
+
     test('queued downloads wait for Wi-Fi and start when it returns', () async {
       final network = _Network(false);
       final provider = makeProvider(_Source({18: List.filled(100, 1)}), network: network);

@@ -364,6 +364,8 @@ class DownloadsProvider extends ChangeNotifier {
               if (entry.status == DownloadStatus.completed && !await File(entry.savedPath).exists()) {
                 entry
                   ..status = DownloadStatus.failed
+                  ..receivedBytes = 0
+                  ..totalBytes = entry.option.sizeBytes
                   ..error = 'File was removed from the device.';
               }
               if (_items.every((e) => e.id != entry.id)) _items.add(entry);
@@ -541,16 +543,21 @@ class DownloadsProvider extends ChangeNotifier {
       needsMerge: needsMerge,
       estimatedOutputBytes: estimatedOutputBytes,
     );
-    if (resolver == null || needed <= 0) return;
+    await _ensureRequiredSpace(directory, needed);
+  }
+
+  Future<void> _ensureRequiredSpace(String directory, int neededBytes) async {
+    final resolver = _freeSpace;
+    if (resolver == null || neededBytes <= 0) return;
     int? free;
     try {
       free = await resolver(directory);
     } catch (_) {
       free = null;
     }
-    if (free != null && free < needed) {
+    if (free != null && free < neededBytes) {
       throw DownloadException(
-        'Not enough storage. This download needs about ${formatByteCount(needed)} '
+        'Not enough storage. This download needs about ${formatByteCount(neededBytes)} '
         'but only ${formatByteCount(free)} is free.',
       );
     }
@@ -800,24 +807,39 @@ class DownloadsProvider extends ChangeNotifier {
       }
       final total = sizes.fold<int>(0, (a, b) => a + b);
       if (total > 0) entry.totalBytes = total;
-      if (entry.receivedBytes == 0) {
-        final freshOption = DownloadOption(
-          kind: option.kind,
-          label: option.label,
-          container: option.container,
-          videoTag: option.videoTag,
-          audioTag: option.audioTag,
-          sizeBytes: total,
-          detail: option.detail,
-          audioOutputBitrate: option.audioOutputBitrate,
-          audioSourceBitrateKbps: option.audioSourceBitrateKbps,
-        );
-        await _ensureSpace(
-          File(entry.savedPath).parent.path,
-          total,
-          needsMerge: option.needsMerge,
-          estimatedOutputBytes: estimateAudioOutputBytes(freshOption),
-        );
+      final freshOption = DownloadOption(
+        kind: option.kind,
+        label: option.label,
+        container: option.container,
+        videoTag: option.videoTag,
+        audioTag: option.audioTag,
+        sizeBytes: total,
+        detail: option.detail,
+        audioOutputBitrate: option.audioOutputBitrate,
+        audioSourceBitrateKbps: option.audioSourceBitrateKbps,
+      );
+
+      if (total > 0) {
+        var remainingInputBytes = 0;
+        for (var i = 0; i < parts.length; i++) {
+          var existingBytes = 0;
+          final partFile = File(parts[i].path);
+          if (await partFile.exists()) existingBytes = await partFile.length();
+          // Older versions stored the separate audio part beside the final
+          // output. Include it in the estimate before it is migrated below.
+          if (parts[i].path == entry.audioPartPath && existingBytes == 0) {
+            final legacyAudioPart = File(entry.legacyAudioPartPath);
+            if (await legacyAudioPart.exists()) existingBytes = await legacyAudioPart.length();
+          }
+          final expectedBytes = sizes[i];
+          if (expectedBytes > 0) {
+            final reusableBytes = existingBytes <= expectedBytes ? existingBytes : 0;
+            remainingInputBytes += expectedBytes - reusableBytes;
+          }
+        }
+        final outputBytes = option.needsMerge ? total : estimateAudioOutputBytes(freshOption);
+        final requiredBytes = remainingInputBytes + outputBytes + downloadSpaceReserve;
+        await _ensureRequiredSpace(File(entry.savedPath).parent.path, requiredBytes);
       }
 
       var doneBefore = 0;
@@ -1035,6 +1057,8 @@ class DownloadsProvider extends ChangeNotifier {
       if (entry.status == DownloadStatus.completed && entry.savedPath == path) {
         entry
           ..status = DownloadStatus.failed
+          ..receivedBytes = 0
+          ..totalBytes = entry.option.sizeBytes
           ..error = 'File was removed from the device.';
         changed = true;
       }

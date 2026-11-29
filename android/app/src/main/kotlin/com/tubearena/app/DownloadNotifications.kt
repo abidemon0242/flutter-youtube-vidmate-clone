@@ -19,6 +19,7 @@ object DownloadNotifications {
     private const val PROGRESS_CHANNEL_ID = "downloads_progress"
     private const val RESULT_CHANNEL_ID = "downloads_result"
     const val PROGRESS_NOTIFICATION_ID = 4101
+    private const val WAITING_NOTIFICATION_ID = 4102
 
     fun register(context: Context, messenger: BinaryMessenger) {
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
@@ -33,9 +34,18 @@ object DownloadNotifications {
                         )
                         result.success(null)
                     }
+                    "showWaiting" -> {
+                        showWaiting(
+                            context,
+                            call.argument<String>("title") ?: "Download queued",
+                            call.argument<String>("text") ?: "Waiting for Wi-Fi",
+                        )
+                        result.success(null)
+                    }
                     "stopProgress" -> {
                         context.stopService(Intent(context, DownloadService::class.java))
                         manager(context).cancel(PROGRESS_NOTIFICATION_ID)
+                        manager(context).cancel(WAITING_NOTIFICATION_ID)
                         result.success(null)
                     }
                     "showResult" -> {
@@ -105,7 +115,23 @@ object DownloadNotifications {
             .setContentIntent(openAppIntent(context))
             .build()
 
+    private fun showWaiting(context: Context, title: String, text: String) {
+        val notification = builder(context, PROGRESS_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setAutoCancel(false)
+            .setOngoing(false)
+            .setContentIntent(openAppIntent(context))
+            .build()
+        manager(context).notify(WAITING_NOTIFICATION_ID, notification)
+    }
+
     private fun showProgress(context: Context, title: String, text: String, percent: Int) {
+        // Remove the non-foreground waiting notice when actual work begins.
+        manager(context).cancel(WAITING_NOTIFICATION_ID)
         if (DownloadService.running) {
             manager(context).notify(PROGRESS_NOTIFICATION_ID, buildProgress(context, title, text, percent))
             return

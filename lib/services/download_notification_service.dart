@@ -30,7 +30,10 @@ abstract class DownloadNotifier {
   /// service running so Android doesn't stop downloads in the background.
   Future<void> showProgress(DownloadProgressInfo info);
 
-  /// Removes the ongoing notification and stops the foreground service.
+  /// Shows a queued/waiting notice without starting a foreground dataSync service.
+  Future<void> showWaiting(DownloadProgressInfo info);
+
+  /// Removes the ongoing and waiting notifications and stops the foreground service.
   Future<void> stopProgress();
 
   /// A one-off notification for a finished or failed download.
@@ -42,6 +45,8 @@ class NoopDownloadNotifier implements DownloadNotifier {
   const NoopDownloadNotifier();
   @override
   Future<void> showProgress(DownloadProgressInfo info) async {}
+  @override
+  Future<void> showWaiting(DownloadProgressInfo info) async {}
   @override
   Future<void> stopProgress() async {}
   @override
@@ -66,15 +71,25 @@ class MethodChannelDownloadNotifier implements DownloadNotifier {
   }
 
   @override
+  Future<void> _requestNotificationPermission() async {
+    if (_askedPermission || !Platform.isAndroid) return;
+    _askedPermission = true;
+    try {
+      // Android 13+ asks once; older versions grant it automatically.
+      await Permission.notification.request();
+    } catch (_) {}
+  }
+
+  @override
   Future<void> showProgress(DownloadProgressInfo info) async {
-    if (!_askedPermission && Platform.isAndroid) {
-      _askedPermission = true;
-      try {
-        // Android 13+ asks once; older versions grant it automatically.
-        await Permission.notification.request();
-      } catch (_) {}
-    }
+    await _requestNotificationPermission();
     await _call('showProgress', {'title': info.title, 'text': info.text, 'percent': info.percent});
+  }
+
+  @override
+  Future<void> showWaiting(DownloadProgressInfo info) async {
+    await _requestNotificationPermission();
+    await _call('showWaiting', {'title': info.title, 'text': info.text});
   }
 
   @override
@@ -111,6 +126,7 @@ class DownloadNotificationController {
   final Map<String, DownloadStatus> _lastStatus = {};
   DownloadProgressInfo? _shown;
   DateTime _lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _foregroundServiceShown = false;
   bool _disposed = false;
 
   static bool _wasRunning(DownloadStatus? status) =>
@@ -136,15 +152,37 @@ class DownloadNotificationController {
     if (info == null) {
       if (_shown != null) {
         _shown = null;
+        _foregroundServiceShown = false;
         _notifier.stopProgress();
       }
       return;
     }
+
+    final needsForegroundService = items.any(
+      (entry) => entry.status == DownloadStatus.downloading || entry.status == DownloadStatus.merging,
+    );
     final now = _clock();
+    if (!needsForegroundService) {
+      // A Wi-Fi-only queue can remain waiting for hours. It needs a normal
+      // notification, not a foreground dataSync service that consumes
+      // Android's foreground-service time allowance while no bytes move.
+      if (_foregroundServiceShown) {
+        _foregroundServiceShown = false;
+        _notifier.stopProgress();
+      }
+      if (info == _shown) return;
+      _shown = info;
+      _lastUpdate = now;
+      _notifier.showWaiting(info);
+      return;
+    }
+
     final structural = _shown == null || _shown!.title != info.title || (_shown!.percent < 0) != (info.percent < 0);
-    if (info == _shown || (!structural && now.difference(_lastUpdate) < minInterval)) return;
+    if (info == _shown && _foregroundServiceShown) return;
+    if (_foregroundServiceShown && !structural && now.difference(_lastUpdate) < minInterval) return;
     _shown = info;
     _lastUpdate = now;
+    _foregroundServiceShown = true;
     _notifier.showProgress(info);
   }
 
@@ -178,6 +216,10 @@ class DownloadNotificationController {
   void dispose() {
     _disposed = true;
     _downloads.removeListener(_onChanged);
-    if (_shown != null) _notifier.stopProgress();
+    if (_shown != null) {
+      _shown = null;
+      _foregroundServiceShown = false;
+      _notifier.stopProgress();
+    }
   }
 }
