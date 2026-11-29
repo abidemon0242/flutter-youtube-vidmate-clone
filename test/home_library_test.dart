@@ -47,6 +47,38 @@ void main() {
     expect(prefs.getBool('saved_video_${item.youtubeId}'), isFalse);
   });
 
+  test('concurrent history writes from separate instances preserve every video', () async {
+    final firstService = HomeLibraryService();
+    final secondService = HomeLibraryService();
+    final first = video('abcdefghijk');
+    final second = video('lmnopqrstuv');
+
+    await Future.wait([
+      firstService.addToHistory(first),
+      secondService.addToHistory(second),
+    ]);
+
+    final history = await firstService.history();
+    expect(history.map((item) => item.id), containsAll([first.id, second.id]));
+  });
+
+  test('concurrent bookmark writes from separate instances preserve every bookmark', () async {
+    final firstService = HomeLibraryService();
+    final secondService = HomeLibraryService();
+    final first = video('abcdefghijk');
+    final second = video('lmnopqrstuv');
+
+    await Future.wait([
+      firstService.setSaved(first, true),
+      secondService.setSaved(second, true),
+    ]);
+
+    final saved = await firstService.watchLater();
+    expect(saved.map((item) => item.id), containsAll([first.id, second.id]));
+    expect(await firstService.isSaved(first), isTrue);
+    expect(await secondService.isSaved(second), isTrue);
+  });
+
   test('history is newest first and does not duplicate a video', () async {
     final first = video('abcdefghijk');
     final second = video('lmnopqrstuv');
