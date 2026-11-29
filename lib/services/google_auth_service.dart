@@ -55,12 +55,9 @@ class GoogleAuthService extends ChangeNotifier {
       _configurationError = null;
       // Keep the app UI synchronized with Firebase session changes, including
       // email-link completion, restored sessions and sign-outs.
-      _authStateSubscription ??= _auth.authStateChanges().listen(
-        (_) {
-          if (!_disposed) notifyListeners();
-        },
-        onError: (Object error) => debugPrint('Firebase auth-state stream failed: $error'),
-      );
+      _authStateSubscription ??= _auth.authStateChanges().listen((_) {
+        if (!_disposed) notifyListeners();
+      }, onError: (Object error) => debugPrint('Firebase auth-state stream failed: $error'));
       try {
         // The Web OAuth client ID is required on Android to request an ID token
         // for Firebase credential exchange. CI injects it from google-services.json.
