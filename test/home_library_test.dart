@@ -53,10 +53,7 @@ void main() {
     final first = video('abcdefghijk');
     final second = video('lmnopqrstuv');
 
-    await Future.wait([
-      firstService.addToHistory(first),
-      secondService.addToHistory(second),
-    ]);
+    await Future.wait([firstService.addToHistory(first), secondService.addToHistory(second)]);
 
     final history = await firstService.history();
     expect(history.map((item) => item.id), containsAll([first.id, second.id]));
@@ -68,10 +65,7 @@ void main() {
     final first = video('abcdefghijk');
     final second = video('lmnopqrstuv');
 
-    await Future.wait([
-      firstService.setSaved(first, true),
-      secondService.setSaved(second, true),
-    ]);
+    await Future.wait([firstService.setSaved(first, true), secondService.setSaved(second, true)]);
 
     final saved = await firstService.watchLater();
     expect(saved.map((item) => item.id), containsAll([first.id, second.id]));
