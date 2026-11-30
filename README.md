@@ -21,6 +21,7 @@ The current repair branch includes the following implementations. Some depend on
 
 ## Important limitations
 
+- **Unofficial extraction is fragile:** The app uses `youtube_explode_dart`, which reverse-engineers YouTube. YouTube changes frequently break search, playback, and downloads. There is no permanent fix for this.
 - No YouTube Data API key is used or required by this project.
 - No Firebase or Google app sign-in is implemented. Local subscriptions are not access to a user's private YouTube subscriptions.
 - Trending and Shorts discovery are search-derived, not official YouTube feeds.
@@ -62,7 +63,7 @@ Check the [Actions page](https://github.com/abidemon0242/flutter-youtube-vidmate
 
 ## Legal and permitted use
 
-Tube Arena is not affiliated with YouTube or Google. YouTube is a third-party service and its terms, content-owner permissions, copyright rules, and regional laws apply. Downloading or redistributing content may be restricted even when a technical download path exists. Use the app only for content you own or are expressly permitted to download, and do not bypass access controls or redistribute copyrighted material without permission.
+Tube Arena is not affiliated with YouTube or Google. YouTube is a third-party service and its terms, content-owner permissions, copyright rules, and regional laws apply. **Downloading content through this app may violate YouTube’s Terms of Service and copyright law.** Use the app only for content you own or are expressly permitted to download, and do not bypass access controls or redistribute copyrighted material without permission.
 
 Review [YouTube's Terms of Service](https://www.youtube.com/t/terms) and the applicable copyright rules before using or distributing the app. The project does not guarantee that any particular source, stream, or download method will remain available.
 
@@ -76,4 +77,4 @@ Review [YouTube's Terms of Service](https://www.youtube.com/t/terms) and the app
 
 ## License
 
-No license has been selected or granted yet. Until the project owner adds a license, do not assume that the source code may be reused, modified, redistributed, or included in another project. See [GitHub's licensing guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository).
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
