@@ -42,81 +42,99 @@ class _SearchScreenState extends State<SearchScreen> {
   Future<void> _search({bool refresh = true}) async {
     final query = _controller.text.trim();
     if (query.isEmpty) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a video title or channel name.')),
       );
       return;
     }
     FocusScope.of(context).unfocus();
+    if (!mounted) return;
     setState(() {
       _submittedQuery = query;
       _results = _repository.load(category: 'All', query: query, refresh: refresh);
     });
   }
 
-  void _goBack() => context.pop(_controller.text.trim());
+  /// Unfocus first so the TextField releases its dependents before the route is popped.
+  /// This avoids the '_dependents.isEmpty' assertion when leaving the search screen.
+  void _goBack() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final query = _controller.text.trim();
+    // Delay the pop slightly so focus changes settle.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.pop(query);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back',
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: _goBack,
-        ),
-        titleSpacing: 0,
-        title: TextField(
-          controller: _controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _search(),
-          decoration: const InputDecoration(
-            hintText: 'Search videos or channels',
-            border: InputBorder.none,
-            isDense: true,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _goBack();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: _goBack,
           ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Clear search',
-            onPressed: () {
-              _controller.clear();
-              setState(() {
-                _submittedQuery = '';
-                _results = null;
-              });
-            },
-            icon: const Icon(Icons.close_rounded),
-          ),
-          IconButton(
-            tooltip: 'Search',
-            onPressed: _search,
-            icon: const Icon(Icons.search_rounded),
-          ),
-        ],
-      ),
-      body: _results == null
-          ? _emptyState()
-          : FutureBuilder<FeedResult>(
-              future: _results,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return _failure(
-                    snapshot.error.toString(),
-                    onRetry: () => _search(),
-                  );
-                }
-                final result = snapshot.data;
-                if (result == null) {
-                  return _failure('Search did not return a result.', onRetry: () => _search());
-                }
-                return _resultsList(result);
-              },
+          titleSpacing: 0,
+          title: TextField(
+            controller: _controller,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _search(),
+            decoration: const InputDecoration(
+              hintText: 'Search videos or channels',
+              border: InputBorder.none,
+              isDense: true,
             ),
+          ),
+          actions: [
+            IconButton(
+              tooltip: 'Clear search',
+              onPressed: () {
+                _controller.clear();
+                setState(() {
+                  _submittedQuery = '';
+                  _results = null;
+                });
+              },
+              icon: const Icon(Icons.close_rounded),
+            ),
+            IconButton(
+              tooltip: 'Search',
+              onPressed: _search,
+              icon: const Icon(Icons.search_rounded),
+            ),
+          ],
+        ),
+        body: _results == null
+            ? _emptyState()
+            : FutureBuilder<FeedResult>(
+                future: _results,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return _failure(
+                      snapshot.error.toString(),
+                      onRetry: () => _search(),
+                    );
+                  }
+                  final result = snapshot.data;
+                  if (result == null) {
+                    return _failure('Search did not return a result.', onRetry: () => _search());
+                  }
+                  return _resultsList(result);
+                },
+              ),
+      ),
     );
   }
 
