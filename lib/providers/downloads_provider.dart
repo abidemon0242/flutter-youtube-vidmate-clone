@@ -964,21 +964,23 @@ class DownloadsProvider extends ChangeNotifier {
     }
     final sink = file.openWrite(mode: FileMode.append);
     final completer = Completer<void>();
-    final subscription = stream.bytes.timeout(downloadIdleTimeout).listen(
-      (chunk) {
-        sink.add(chunk);
-        have += chunk.length;
-        entry.receivedBytes = doneBefore + have;
-        _changed(persist: false, throttle: true);
-      },
-      onError: (Object error) {
-        if (!completer.isCompleted) completer.completeError(error);
-      },
-      onDone: () {
-        if (!completer.isCompleted) completer.complete();
-      },
-      cancelOnError: true,
-    );
+    final subscription = stream.bytes
+        .timeout(downloadIdleTimeout)
+        .listen(
+          (chunk) {
+            sink.add(chunk);
+            have += chunk.length;
+            entry.receivedBytes = doneBefore + have;
+            _changed(persist: false, throttle: true);
+          },
+          onError: (Object error) {
+            if (!completer.isCompleted) completer.completeError(error);
+          },
+          onDone: () {
+            if (!completer.isCompleted) completer.complete();
+          },
+          cancelOnError: true,
+        );
     _subscriptions[entry.id] = subscription;
     try {
       // cancel() on the subscription never calls onDone, so also watch for stop requests.
