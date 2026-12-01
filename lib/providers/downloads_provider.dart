@@ -197,6 +197,8 @@ class DownloadsProvider extends ChangeNotifier {
     Future<File> Function()? stateFileResolver,
     NetworkMonitor? network,
     this.maxConcurrent = 2,
+    this.downloadRequestTimeout = const Duration(seconds: 45),
+    this.downloadIdleTimeout = const Duration(seconds: 45),
   }) : _source = source,
        _merge =
            merge ?? ((v, a, o) => FFmpegMergeService().mergeVideoAndAudio(videoPath: v, audioPath: a, outputPath: o)),
@@ -224,6 +226,12 @@ class DownloadsProvider extends ChangeNotifier {
   final NetworkMonitor? _network;
   StreamSubscription<bool>? _networkSubscription;
   final int maxConcurrent;
+
+  /// Maximum wait for manifest/stream setup before a task fails visibly.
+  final Duration downloadRequestTimeout;
+
+  /// Maximum time the byte stream may remain idle between chunks.
+  final Duration downloadIdleTimeout;
 
   bool _wifiOnly = false;
   bool? _onWifi;
@@ -802,7 +810,13 @@ class DownloadsProvider extends ChangeNotifier {
       // Real sizes from a fresh manifest, so progress is accurate.
       final sizes = <int>[];
       for (final part in parts) {
-        sizes.add(await source.sizeOf(entry.videoId, part.tag));
+        try {
+          sizes.add(await source.sizeOf(entry.videoId, part.tag).timeout(downloadRequestTimeout));
+        } on TimeoutException {
+          throw const DownloadException(
+            'Timed out while checking the download source. Check your connection and retry.',
+          );
+        }
       }
       final total = sizes.fold<int>(0, (a, b) => a + b);
       if (total > 0) entry.totalBytes = total;
@@ -911,6 +925,9 @@ class DownloadsProvider extends ChangeNotifier {
           ..error = switch (error) {
             YoutubeServiceException(:final message) => message,
             DownloadException(:final message) => message,
+            TimeoutException() =>
+              'No download data arrived for ${(downloadIdleTimeout.inMilliseconds / 1000).ceil()} seconds. '
+                  'Check your connection and retry.',
             _ => error.toString(),
           };
         debugPrint('Download ${entry.id} failed: $error');
@@ -937,10 +954,17 @@ class DownloadsProvider extends ChangeNotifier {
     if (size > 0 && have == size) return;
     if (_stopRequested.contains(entry.id)) throw _Cancelled();
 
-    final stream = await _source!.open(entry.videoId, tag, start: have);
+    late final SourceStream stream;
+    try {
+      stream = await _source!.open(entry.videoId, tag, start: have).timeout(downloadRequestTimeout);
+    } on TimeoutException {
+      throw const DownloadException(
+        'Timed out while connecting to the download source. Check your connection and retry.',
+      );
+    }
     final sink = file.openWrite(mode: FileMode.append);
     final completer = Completer<void>();
-    final subscription = stream.bytes.listen(
+    final subscription = stream.bytes.timeout(downloadIdleTimeout).listen(
       (chunk) {
         sink.add(chunk);
         have += chunk.length;
