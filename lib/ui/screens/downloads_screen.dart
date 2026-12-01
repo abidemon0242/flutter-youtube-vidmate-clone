@@ -157,8 +157,9 @@ class _DownloadTile extends StatelessWidget {
 
   String _status(bool waitingForWifi) => switch (entry.status) {
     DownloadStatus.queued => waitingForWifi ? 'Waiting for Wi-Fi' : 'Waiting...',
-    DownloadStatus.downloading =>
-      '${(entry.progress * 100).toStringAsFixed(0)}% · ${formatBytes(entry.receivedBytes)} of ${formatBytes(entry.totalBytes)}',
+    DownloadStatus.downloading => entry.receivedBytes == 0
+        ? 'Connecting to source...'
+        : '${(entry.progress * 100).toStringAsFixed(0)}% · ${formatBytes(entry.receivedBytes)} of ${formatBytes(entry.totalBytes)}',
     DownloadStatus.paused => 'Paused · ${(entry.progress * 100).toStringAsFixed(0)}%',
     DownloadStatus.merging =>
       entry.option.transcodesAudio ? 'Converting audio format...' : 'Combining video and audio...',
@@ -248,7 +249,9 @@ class _DownloadTile extends StatelessWidget {
                     if (entry.isActive || entry.status == DownloadStatus.paused) ...[
                       const SizedBox(height: 6),
                       LinearProgressIndicator(
-                        value: entry.status == DownloadStatus.merging || entry.status == DownloadStatus.queued
+                        value: entry.status == DownloadStatus.merging ||
+                                entry.status == DownloadStatus.queued ||
+                                (entry.status == DownloadStatus.downloading && entry.receivedBytes == 0)
                             ? null
                             : entry.progress,
                       ),
