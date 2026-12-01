@@ -221,31 +221,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_selected.remove(video.id) == null) _selected[video.id] = video;
   });
 
-  Future<void> _search() async {
-    final controller = TextEditingController(text: _query);
-    final query = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Search videos'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(hintText: 'Title or channel'),
-          onSubmitted: (value) => Navigator.pop(dialogContext, value),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, controller.text), child: const Text('Search')),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (query == null || !mounted) return;
-    _query = query.trim();
-    _reload();
-  }
-
   void _clearSearch() {
     _query = '';
     _reload();
@@ -574,6 +549,40 @@ class _HomeScreenState extends State<HomeScreen> {
                   if (snapshot.connectionState != ConnectionState.done) {
                     return const Center(child: CircularProgressIndicator());
                   }
+                  if (snapshot.hasError) {
+                    final error = snapshot.error;
+                    debugPrint('Home feed load failed: $error');
+                    final message = error is YoutubeServiceException
+                        ? error.message
+                        : 'Unexpected feed error (' + (error?.runtimeType.toString() ?? 'unknown') + ').';
+                    return RefreshIndicator(
+                      onRefresh: () async {
+                        _reload(refresh: true);
+                        try {
+                          await _future;
+                        } catch (_) {
+                          // The FutureBuilder renders the error after the retry completes.
+                        }
+                      },
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Card(
+                            child: ListTile(
+                              leading: const Icon(Icons.cloud_off_rounded, color: AppColors.warning),
+                              title: const Text('Could not load videos'),
+                              subtitle: Text(message),
+                              trailing: TextButton(
+                                onPressed: () => _reload(refresh: true),
+                                child: const Text('Retry'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   final result = snapshot.data ?? FeedResult.empty();
                   return RefreshIndicator(
                     onRefresh: () async {
@@ -739,7 +748,17 @@ class _HomeScreenState extends State<HomeScreen> {
     title: const Text('Tube Arena'),
     actions: [
       IconButton(onPressed: _openLink, tooltip: 'Open YouTube link', icon: const Icon(Icons.add_link_rounded)),
-      IconButton(onPressed: _search, tooltip: 'Search', icon: const Icon(Icons.search_rounded)),
+      IconButton(
+        onPressed: () async {
+          final query = await context.push<String>('/search', extra: _query);
+          if (query != null && mounted) {
+            _query = query.trim();
+            _reload(refresh: true);
+          }
+        },
+        tooltip: 'Search',
+        icon: const Icon(Icons.search_rounded),
+      ),
       IconButton(
         onPressed: () => context.push('/settings'),
         tooltip: 'Settings',
