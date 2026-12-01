@@ -44,9 +44,7 @@ class _SearchScreenState extends State<SearchScreen> {
   void _search() {
     final query = _controller.text.trim();
     if (query.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a video title or channel name.')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a video title or channel name.')));
       return;
     }
     FocusScope.of(context).unfocus();
@@ -62,11 +60,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back',
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: _goBack,
-        ),
+        leading: IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: _goBack),
         titleSpacing: 0,
         title: TextField(
           controller: _controller,
@@ -91,11 +85,7 @@ class _SearchScreenState extends State<SearchScreen> {
             },
             icon: const Icon(Icons.close_rounded),
           ),
-          IconButton(
-            tooltip: 'Search',
-            onPressed: _search,
-            icon: const Icon(Icons.search_rounded),
-          ),
+          IconButton(tooltip: 'Search', onPressed: _search, icon: const Icon(Icons.search_rounded)),
         ],
       ),
       body: _results == null
@@ -175,11 +165,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 leading: const Icon(Icons.cloud_off_rounded),
                 title: const Text('YouTube search could not connect'),
                 subtitle: Text(result.message ?? 'Showing matching sample videos, if available.'),
-                trailing: IconButton(
-                  tooltip: 'Retry',
-                  onPressed: _search,
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
+                trailing: IconButton(tooltip: 'Retry', onPressed: _search, icon: const Icon(Icons.refresh_rounded)),
               ),
             ),
           if (videos.isEmpty)
@@ -209,10 +195,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 padding: const EdgeInsets.only(top: 8),
                 child: result.feed.isLoading
                     ? const CircularProgressIndicator()
-                    : OutlinedButton(
-                        onPressed: result.feed.loadMore,
-                        child: const Text('Load more'),
-                      ),
+                    : OutlinedButton(onPressed: result.feed.loadMore, child: const Text('Load more')),
               ),
             ),
         ],

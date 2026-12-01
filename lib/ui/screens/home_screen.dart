@@ -573,10 +573,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               leading: const Icon(Icons.cloud_off_rounded, color: AppColors.warning),
                               title: const Text('Could not load videos'),
                               subtitle: Text(message),
-                              trailing: TextButton(
-                                onPressed: () => _reload(refresh: true),
-                                child: const Text('Retry'),
-                              ),
+                              trailing: TextButton(onPressed: () => _reload(refresh: true), child: const Text('Retry')),
                             ),
                           ),
                         ],
