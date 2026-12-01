@@ -554,7 +554,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     debugPrint('Home feed load failed: $error');
                     final message = error is YoutubeServiceException
                         ? error.message
-                        : 'Unexpected feed error (' + (error?.runtimeType.toString() ?? 'unknown') + ').';
+                        : 'Unexpected feed error (${error?.runtimeType ?? 'unknown'}).';
                     return RefreshIndicator(
                       onRefresh: () async {
                         _reload(refresh: true);
