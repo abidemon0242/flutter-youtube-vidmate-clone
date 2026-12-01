@@ -234,6 +234,24 @@ void main() {
 
       expect(entry.error, contains('No download data arrived'));
     });
+
+    testWidgets('shows connecting instead of 0 percent before the first byte', (tester) async {
+      final source = _Source({18: List.filled(1000, 1)})..stallBeforeFirstChunk = true;
+      final provider = makeProvider(source, downloadIdleTimeout: const Duration(minutes: 1));
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.downloading);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: provider,
+          child: MaterialApp(theme: AppTheme.lightTheme, home: const DownloadsScreen()),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Connecting to source...'), findsOneWidget);
+      await provider.pause(entry.id);
+    });
   });
 
   group('single download removal and recovery', () {
