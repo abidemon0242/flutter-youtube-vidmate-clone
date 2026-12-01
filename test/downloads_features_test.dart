@@ -21,16 +21,29 @@ class _Source implements DownloadSource {
   final Map<int, List<int>> payloads;
   final List<int> starts = [];
   Completer<void>? gate;
+  Completer<void>? sizeGate;
+  Completer<void>? openGate;
   bool fail = false;
   bool ignoreRange = false;
+  bool stallBeforeFirstChunk = false;
 
   @override
-  Future<int> sizeOf(String videoId, int tag) async => payloads[tag]!.length;
+  Future<int> sizeOf(String videoId, int tag) async {
+    if (sizeGate != null) await sizeGate!.future;
+    return payloads[tag]!.length;
+  }
 
   @override
   Future<SourceStream> open(String videoId, int tag, {int start = 0}) async {
+    if (openGate != null) await openGate!.future;
     if (fail) throw Exception('network down');
     starts.add(start);
+    if (stallBeforeFirstChunk) {
+      return SourceStream(
+        totalBytes: payloads[tag]!.length,
+        bytes: Stream<List<int>>.periodic(const Duration(days: 1), (_) => [1]),
+      );
+    }
     final data = payloads[tag]!.sublist(ignoreRange ? 0 : start);
     final half = data.length ~/ 2;
     final currentGate = gate;
@@ -168,6 +181,8 @@ void main() {
     FreeSpaceResolver? freeSpace,
     Future<File> Function()? stateFileResolver,
     NetworkMonitor? network,
+    Duration downloadRequestTimeout = const Duration(seconds: 45),
+    Duration downloadIdleTimeout = const Duration(seconds: 45),
   }) {
     final provider = DownloadsProvider(
       source: source,
@@ -175,6 +190,8 @@ void main() {
       freeSpace: freeSpace,
       stateFileResolver: stateFileResolver,
       network: network,
+      downloadRequestTimeout: downloadRequestTimeout,
+      downloadIdleTimeout: downloadIdleTimeout,
       merge: (video, audio, output) async {
         await File(output).writeAsBytes([...await File(video).readAsBytes(), ...await File(audio).readAsBytes()]);
         return true;
@@ -186,6 +203,38 @@ void main() {
 
   Future<DownloadEntry> start(DownloadsProvider provider, {DownloadOption option = _muxed, String title = 'Video'}) =>
       provider.start(videoId: 'abcdefghijk', title: title, channelName: 'Channel', thumbnailUrl: '', option: option);
+
+  group('download network timeouts', () {
+    test('fails visibly when manifest size lookup never responds', () async {
+      final source = _Source({18: List.filled(1000, 1)})..sizeGate = Completer<void>();
+      final provider = makeProvider(source, downloadRequestTimeout: const Duration(milliseconds: 30));
+
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(entry.error, contains('Timed out while checking the download source'));
+    });
+
+    test('fails visibly when opening the byte stream never responds', () async {
+      final source = _Source({18: List.filled(1000, 1)})..openGate = Completer<void>();
+      final provider = makeProvider(source, downloadRequestTimeout: const Duration(milliseconds: 30));
+
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(entry.error, contains('Timed out while connecting to the download source'));
+    });
+
+    test('fails visibly when the byte stream stops producing chunks', () async {
+      final source = _Source({18: List.filled(1000, 1)})..stallBeforeFirstChunk = true;
+      final provider = makeProvider(source, downloadIdleTimeout: const Duration(milliseconds: 30));
+
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(entry.error, contains('No download data arrived'));
+    });
+  });
 
   group('single download removal and recovery', () {
     test('removing an unfinished download while keeping files removes partial data', () async {
