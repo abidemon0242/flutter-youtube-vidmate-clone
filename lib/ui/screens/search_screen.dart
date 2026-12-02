@@ -22,6 +22,8 @@ class _SearchScreenState extends State<SearchScreen> {
   late final FeedRepository _repository;
   Future<FeedResult>? _results;
   String _submittedQuery = '';
+  bool _allowPop = false;
+  bool _isLeaving = false;
 
   @override
   void initState() {
@@ -54,62 +56,78 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
-  void _goBack() => context.pop<String>(_controller.text.trim());
+  /// Release the focused TextField before allowing the route to be removed.
+  /// This prevents its focus dependents from being torn down during a pop.
+  void _goBack() {
+    if (_isLeaving) return;
+    _isLeaving = true;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.pop<String>(_controller.text.trim());
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: _goBack),
-        titleSpacing: 0,
-        title: TextField(
-          controller: _controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _search(),
-          decoration: const InputDecoration(
-            hintText: 'Search videos or channels',
-            border: InputBorder.none,
-            isDense: true,
-          ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Clear search',
-            onPressed: () {
-              _controller.clear();
-              setState(() {
-                _submittedQuery = '';
-                _results = null;
-              });
-            },
-            icon: const Icon(Icons.close_rounded),
-          ),
-          IconButton(tooltip: 'Search', onPressed: _search, icon: const Icon(Icons.search_rounded)),
-        ],
-      ),
-      body: _results == null
-          ? _emptyState()
-          : FutureBuilder<FeedResult>(
-              future: _results,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  final error = snapshot.error;
-                  final message = error is YoutubeServiceException
-                      ? error.message
-                      : 'Unexpected search error (${error?.runtimeType ?? 'unknown'}).';
-                  return _failure(message, onRetry: _search);
-                }
-                final result = snapshot.data;
-                if (result == null) {
-                  return _failure('Search did not return a result.', onRetry: _search);
-                }
-                return _resultsList(result);
-              },
+    return PopScope<String>(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBack();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: _goBack),
+          titleSpacing: 0,
+          title: TextField(
+            controller: _controller,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _search(),
+            decoration: const InputDecoration(
+              hintText: 'Search videos or channels',
+              border: InputBorder.none,
+              isDense: true,
             ),
+          ),
+          actions: [
+            IconButton(
+              tooltip: 'Clear search',
+              onPressed: () {
+                _controller.clear();
+                setState(() {
+                  _submittedQuery = '';
+                  _results = null;
+                });
+              },
+              icon: const Icon(Icons.close_rounded),
+            ),
+            IconButton(tooltip: 'Search', onPressed: _search, icon: const Icon(Icons.search_rounded)),
+          ],
+        ),
+        body: _results == null
+            ? _emptyState()
+            : FutureBuilder<FeedResult>(
+                future: _results,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    final error = snapshot.error;
+                    final message = error is YoutubeServiceException
+                        ? error.message
+                        : 'Unexpected search error (${error?.runtimeType ?? 'unknown'}).';
+                    return _failure(message, onRetry: _search);
+                  }
+                  final result = snapshot.data;
+                  if (result == null) {
+                    return _failure('Search did not return a result.', onRetry: _search);
+                  }
+                  return _resultsList(result);
+                },
+              ),
+      ),
     );
   }
 
