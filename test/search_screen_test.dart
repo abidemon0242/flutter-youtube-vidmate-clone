@@ -69,41 +69,33 @@ void main() {
     expect(find.text('Enter a video title or channel name.'), findsOneWidget);
   });
 
-  testWidgets(
-    'search route back button safely dismisses keyboard before popping',
-    (tester) async {
-      final repository = FeedRepository.withSearch(
-        (query, {category = 'All'}) async => VideoPage.last(const []),
-      );
-      final router = GoRouter(
-        initialLocation: '/search',
-        routes: [
-          GoRoute(
-            path: '/',
-            builder: (context, state) => const Scaffold(body: Text('Home screen')),
-          ),
-          GoRoute(
-            path: '/search',
-            builder: (context, state) => const SearchScreen(),
-          ),
-        ],
-      );
-      addTearDown(router.dispose);
-
-      await tester.pumpWidget(
-        Provider<FeedRepository>.value(
-          value: repository,
-          child: MaterialApp.router(routerConfig: router),
+  testWidgets('search route back button safely dismisses keyboard before popping', (tester) async {
+    final repository = FeedRepository.withSearch((query, {category = 'All'}) async => VideoPage.last(const []));
+    final router = GoRouter(
+      initialLocation: '/search',
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (context, state) => const Scaffold(body: Text('Home screen')),
         ),
-      );
-      await tester.pumpAndSettle();
+        GoRoute(path: '/search', builder: (context, state) => const SearchScreen()),
+      ],
+    );
+    addTearDown(router.dispose);
 
-      await tester.tap(find.byTooltip('Back'));
-      await tester.pump();
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      Provider<FeedRepository>.value(
+        value: repository,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      expect(find.text('Home screen'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Home screen'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
