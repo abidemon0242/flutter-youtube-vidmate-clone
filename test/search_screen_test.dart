@@ -72,33 +72,33 @@ void main() {
   testWidgets(
     'back navigation releases search focus before popping the route',
     (tester) async {
-    final repository = FeedRepository.withSearch((query, {category = 'All'}) async => VideoPage.last(const []));
-    final router = GoRouter(
-      initialLocation: '/search',
-      routes: [
-        GoRoute(
-          path: '/',
-          builder: (context, state) => const Scaffold(body: Text('Home screen')),
+      final repository = FeedRepository.withSearch((query, {category = 'All'}) async => VideoPage.last(const []));
+      final router = GoRouter(
+        initialLocation: '/search',
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (context, state) => const Scaffold(body: Text('Home screen')),
+          ),
+          GoRoute(path: '/search', builder: (context, state) => const SearchScreen()),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        Provider<FeedRepository>.value(
+          value: repository,
+          child: MaterialApp.router(routerConfig: router),
         ),
-        GoRoute(path: '/search', builder: (context, state) => const SearchScreen()),
-      ],
-    );
-    addTearDown(router.dispose);
+      );
+      await tester.pumpAndSettle();
 
-    await tester.pumpWidget(
-      Provider<FeedRepository>.value(
-        value: repository,
-        child: MaterialApp.router(routerConfig: router),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pump();
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Back'));
-    await tester.pump();
-    await tester.pumpAndSettle();
-
-    expect(find.text('Home screen'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expect(find.text('Home screen'), findsOneWidget);
+        expect(tester.takeException(), isNull);
     },
   );
 }
