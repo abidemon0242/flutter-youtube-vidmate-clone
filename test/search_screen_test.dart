@@ -73,7 +73,10 @@ void main() {
     final router = GoRouter(
       initialLocation: '/search',
       routes: [
-        GoRoute(path: '/', builder: (context, state) => const Scaffold(body: Text('Home screen'))),
+        GoRoute(
+          path: '/',
+          builder: (context, state) => const Scaffold(body: Text('Home screen')),
+        ),
         GoRoute(path: '/search', builder: (context, state) => const SearchScreen()),
       ],
     );
@@ -94,5 +97,4 @@ void main() {
     expect(find.text('Home screen'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-
 }
