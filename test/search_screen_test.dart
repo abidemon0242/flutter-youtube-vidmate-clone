@@ -68,7 +68,10 @@ void main() {
     expect(calls, 0);
     expect(find.text('Enter a video title or channel name.'), findsOneWidget);
   });
-  testWidgets('back navigation releases search focus before popping the route', (tester) async {
+
+  testWidgets(
+    'back navigation releases search focus before popping the route',
+    (tester) async {
     final repository = FeedRepository.withSearch((query, {category = 'All'}) async => VideoPage.last(const []));
     final router = GoRouter(
       initialLocation: '/search',
@@ -95,6 +98,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Home screen'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
