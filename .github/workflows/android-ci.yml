@@ -69,9 +69,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Diagnostic formatter output for search regression test
-        run: dart format --line-length 120 --output=show test/search_screen_test.dart
-
       # Keep this check aligned with the repository's 120-character Dart formatter setting.
       - name: Check formatting
         run: dart format --line-length 120 --output=none --set-exit-if-changed lib test
