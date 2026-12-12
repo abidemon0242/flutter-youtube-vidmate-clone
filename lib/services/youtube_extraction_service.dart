@@ -129,6 +129,23 @@ class YoutubeExtractionService {
   /// Manifests (and their URLs) are reused for a short time only.
   static const _manifestTtl = Duration(minutes: 30);
 
+  /// Retry transient upstream failures before exposing an error to the UI.
+  /// Each attempt is bounded so a stalled YouTube request cannot hang a screen.
+  Future<T> _retryRequest<T>(String operation, Future<T> Function() request) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await request().timeout(const Duration(seconds: 18));
+      } catch (error) {
+        lastError = error;
+        if (attempt == 2) break;
+        _logger.w('$operation failed (attempt ${attempt + 1}/3): $error');
+        await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+      }
+    }
+    throw lastError ?? Exception('$operation failed');
+  }
+
   void dispose() => _youtube.close();
 
   // ---------------------------------------------------------------- search
@@ -139,7 +156,7 @@ class YoutubeExtractionService {
   /// First page of search results; follow [VideoPage.loadNext] for more.
   Future<VideoPage> searchPage(String query, {String category = 'All'}) async {
     try {
-      return _searchPage(await _youtube.search.search(query), category);
+      return _searchPage(await _retryRequest('YouTube search', () => _youtube.search.search(query)), category);
     } on Exception catch (error) {
       _logger.w('YouTube search failed: $error');
       throw YoutubeServiceException(_friendly(error));
@@ -150,7 +167,7 @@ class YoutubeExtractionService {
     list.map((video) => _toModel(video, category)).toList(),
     loadNext: () async {
       try {
-        final next = await list.nextPage();
+        final next = await _retryRequest('YouTube search pagination', list.nextPage);
         return next == null ? null : _searchPage(next, category);
       } on Exception catch (error) {
         _logger.w('Loading more results failed: $error');
@@ -164,7 +181,7 @@ class YoutubeExtractionService {
   Future<List<VideoModel>> channelUploads(String channelId, {int limit = 30}) async {
     if (channelId.trim().isEmpty) return const [];
     try {
-      final uploads = await _youtube.channels.getUploads(channelId).take(limit).toList();
+      final uploads = await _retryRequest('YouTube channel uploads', () => _youtube.channels.getUploads(channelId).take(limit).toList());
       return uploads.map((video) => _toModel(video, 'Subscriptions')).toList();
     } on Exception catch (error) {
       _logger.w('Channel uploads failed for $channelId: $error');
@@ -177,7 +194,7 @@ class YoutubeExtractionService {
   Future<Video> _fullVideo(String videoId) async {
     final cached = _videoCache[videoId];
     if (cached != null) return cached;
-    final video = await _youtube.videos.get(videoId);
+    final video = await _retryRequest('YouTube video details', () => _youtube.videos.get(videoId));
     if (_videoCache.length >= 20) _videoCache.remove(_videoCache.keys.first);
     _videoCache[videoId] = video;
     return video;
@@ -201,7 +218,7 @@ class YoutubeExtractionService {
   /// Videos related to [videoId]; an empty last page when there are none.
   Future<VideoPage> related(String videoId) async {
     try {
-      final list = await _youtube.videos.getRelatedVideos(await _fullVideo(videoId));
+      final list = await _retryRequest('YouTube related videos', () async => _youtube.videos.getRelatedVideos(await _fullVideo(videoId)));
       return list == null ? const VideoPage.last([]) : _relatedPage(list, videoId);
     } on Exception catch (error) {
       _logger.w('Related videos failed for $videoId: $error');
@@ -252,7 +269,7 @@ class YoutubeExtractionService {
       return cached.manifest;
     }
     try {
-      final manifest = await _youtube.videos.streamsClient.getManifest(videoId);
+      final manifest = await _retryRequest('YouTube stream manifest', () => _youtube.videos.streamsClient.getManifest(videoId));
       _manifestCache[videoId] = (manifest: manifest, fetchedAt: DateTime.now());
       return manifest;
     } on Exception catch (error) {
@@ -276,9 +293,8 @@ class YoutubeExtractionService {
     final cached = _hlsCache[videoId];
     if (cached != null && DateTime.now().difference(cached.fetchedAt) < _manifestTtl) return cached.qualities;
     try {
-      final m = await _youtube.videos.streamsClient
-          .getManifest(videoId, ytClients: [YoutubeApiClient.ios], requireWatchPage: false)
-          .timeout(const Duration(seconds: 20));
+      final m = await _retryRequest('YouTube HLS manifest', () => _youtube.videos.streamsClient
+          .getManifest(videoId, ytClients: [YoutubeApiClient.ios], requireWatchPage: false));
       final qualities = playbackQualitiesFromStreams(m.streams).where((q) => q.isHls).toList();
       _hlsCache[videoId] = (qualities: qualities, fetchedAt: DateTime.now());
       return qualities;
