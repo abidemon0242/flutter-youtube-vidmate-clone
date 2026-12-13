@@ -59,7 +59,13 @@ jobs:
         run: flutter test --no-pub --reporter expanded
 
       - name: Build debug APK
-        run: flutter build apk --debug --no-pub
+        run: |
+          WEB_CLIENT_ID=$(jq -r '.client[]?.oauth_client[]? | select(.client_type == 3) | .client_id // empty' android/app/google-services.json | head -n1)
+          if [ -z "$WEB_CLIENT_ID" ]; then
+            echo "::error::Firebase Web OAuth client (type 3) is missing."
+            exit 1
+          fi
+          flutter build apk --debug --no-pub --dart-define=GOOGLE_SERVER_CLIENT_ID="$WEB_CLIENT_ID"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
