@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'core/theme/app_theme.dart';
 import 'providers/theme_controller.dart';
+import 'services/google_auth_service.dart';
 import 'models/video_model.dart';
 import 'data/paged_feed.dart';
 import 'ui/screens/downloads_screen.dart';
@@ -14,6 +15,7 @@ import 'ui/screens/watch_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/shorts_screen.dart';
 import 'ui/screens/downloaded_shorts_screen.dart';
+import 'ui/screens/onboarding_screen.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -100,15 +102,45 @@ class _TubeArenaAppState extends State<TubeArenaApp> {
     super.dispose();
   }
 
+  String? _lastAuthenticatedUid;
+
   @override
-  Widget build(BuildContext context) => MaterialApp.router(
-    title: 'Tube Arena',
-    debugShowCheckedModeBanner: false,
-    theme: AppTheme.lightTheme,
-    darkTheme: AppTheme.darkTheme,
-    themeMode: context.watch<ThemeController>().mode,
-    routerConfig: _router,
-  );
+  Widget build(BuildContext context) {
+    final themeMode = context.watch<ThemeController>().mode;
+    final googleAuth = context.watch<GoogleAuthService>();
+    final user = googleAuth.currentUser;
+
+    // Keep app routes inaccessible until Firebase confirms an account.
+    if (user == null) {
+      _lastAuthenticatedUid = null;
+      return MaterialApp(
+        title: 'Tube Arena',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: themeMode,
+        home: const AppEntryScreen(),
+      );
+    }
+
+    if (_lastAuthenticatedUid != user.uid) {
+      _lastAuthenticatedUid = user.uid;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && googleAuth.currentUser?.uid == user.uid) {
+          _router.go('/');
+        }
+      });
+    }
+
+    return MaterialApp.router(
+      title: 'Tube Arena',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: themeMode,
+      routerConfig: _router,
+    );
+  }
 }
 
 class AppShell extends StatelessWidget {
