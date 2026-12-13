@@ -79,6 +79,18 @@ jobs:
           fi
           flutter build apk --debug --no-pub --dart-define=GOOGLE_SERVER_CLIENT_ID="$WEB_CLIENT_ID"
 
+      - name: Verify CI APK signing fingerprint matches Firebase
+        run: |
+          APK="build/app/outputs/flutter-apk/app-debug.apk"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          CERT_OUTPUT="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")"
+          SHA1=$(echo "$CERT_OUTPUT" | grep -oE 'SHA-1 digest: [0-9a-fA-F:]+' | head -n1 | awk '{print $3}' | tr -d ':' | tr 'A-F' 'a-f')
+          if ! jq -e --arg sha "$SHA1" '[.client[]?.oauth_client[]? | select(.client_type == 1) | .android_info.certificate_hash? | ascii_downcase] | index($sha) != null' android/app/google-services.json >/dev/null; then
+            echo "::error::CI debug keystore SHA-1 does not match an Android OAuth client in google-services.json."
+            exit 1
+          fi
+          echo "CI APK signing SHA-1 matches Firebase Android OAuth configuration."
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
@@ -88,7 +100,9 @@ jobs:
           retention-days: 7
 
       - name: Build split release APKs
-        run: flutter build apk --release --split-per-abi --no-pub
+        run: |
+          WEB_CLIENT_ID=$(jq -r '.client[]?.oauth_client[]? | select(.client_type == 3) | .client_id // empty' android/app/google-services.json | head -n1)
+          flutter build apk --release --split-per-abi --no-pub --dart-define=GOOGLE_SERVER_CLIENT_ID="$WEB_CLIENT_ID"
 
       - name: Upload split release APKs
         uses: actions/upload-artifact@v7
