@@ -58,6 +58,18 @@ jobs:
       - name: Run Flutter tests
         run: flutter test --no-pub --reporter expanded
 
+      - name: Set up persistent debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::error::DEBUG_KEYSTORE_BASE64 secret is required for Firebase Google Sign-In."
+            exit 1
+          fi
+          mkdir -p ~/.android
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > ~/.android/debug.keystore
+          chmod 600 ~/.android/debug.keystore
+
       - name: Build debug APK
         run: |
           WEB_CLIENT_ID=$(jq -r '.client[]?.oauth_client[]? | select(.client_type == 3) | .client_id // empty' android/app/google-services.json | head -n1)
