@@ -40,16 +40,35 @@ jobs:
 
       - name: Enforce a five-attempt repair budget
         id: retry-budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
         shell: bash
         run: |
           set -euo pipefail
+          last_success_sha="$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow android-ci.yml \
+            --branch "$BRANCH" \
+            --status success \
+            --limit 1 \
+            --json headSha \
+            --jq '.[0].headSha // ""')"
+          if [ -n "$last_success_sha" ] && git cat-file -e "${last_success_sha}^{commit}" 2>/dev/null &&
+            git merge-base --is-ancestor "$last_success_sha" HEAD; then
+            subjects="$(git log --format=%s "$last_success_sha..HEAD")"
+            echo "Counting retries since successful commit $last_success_sha." >> "$GITHUB_STEP_SUMMARY"
+          else
+            subjects="$(git log -n 10 --format=%s)"
+            echo "No reachable successful CI commit was found; counting the current failure chain." >> "$GITHUB_STEP_SUMMARY"
+          fi
           attempts=0
           while IFS= read -r subject; do
             case "$subject" in
               *"[ci-autofix attempt "*"]"*) attempts=$((attempts + 1)) ;;
               *) break ;;
             esac
-          done < <(git log -n 10 --format=%s)
+          done <<< "$subjects"
           if [ "$attempts" -ge 5 ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "attempt=0" >> "$GITHUB_OUTPUT"

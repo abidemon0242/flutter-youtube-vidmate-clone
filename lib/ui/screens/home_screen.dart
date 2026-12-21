@@ -200,7 +200,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_selected.remove(video.id) == null) _selected[video.id] = video;
   });
 
-
   void _clearSearch() {
     _query = '';
     _reload();
