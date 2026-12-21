@@ -38,7 +38,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Enforce a three-attempt repair budget
+      - name: Enforce a five-attempt repair budget
         id: retry-budget
         shell: bash
         run: |
@@ -46,20 +46,20 @@ jobs:
           attempts=0
           while IFS= read -r subject; do
             case "$subject" in
-              *"[ci-autofix attempt "*"/3]"*) attempts=$((attempts + 1)) ;;
+              *"[ci-autofix attempt "*"]"*) attempts=$((attempts + 1)) ;;
               *) break ;;
             esac
           done < <(git log -n 10 --format=%s)
-          if [ "$attempts" -ge 3 ]; then
+          if [ "$attempts" -ge 5 ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "attempt=0" >> "$GITHUB_OUTPUT"
-            echo "Repair budget exhausted: three consecutive automated attempts." >> "$GITHUB_STEP_SUMMARY"
+            echo "Repair budget exhausted: five consecutive automated attempts for this failure chain." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           next_attempt=$((attempts + 1))
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "attempt=$next_attempt" >> "$GITHUB_OUTPUT"
-          echo "Automated repair attempt $next_attempt of 3." >> "$GITHUB_STEP_SUMMARY"
+          echo "Automated repair attempt $next_attempt of 5 for this failure chain." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect failed GitHub Actions logs
         if: steps.retry-budget.outputs.skip != 'true'
@@ -188,7 +188,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- .
-          git commit -m "fix(ci): automated repair attempt ${ATTEMPT}/3 [ci-autofix attempt ${ATTEMPT}/3]"
+          git commit -m "fix(ci): automated repair attempt ${ATTEMPT}/5 [ci-autofix attempt ${ATTEMPT}/5]"
 
       - name: Push repair to the existing repair branch
         env:

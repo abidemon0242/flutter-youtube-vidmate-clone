@@ -57,7 +57,7 @@ Never commit keystores, signing properties, API credentials, or private configur
 
 ## CI verification
 
-The Android CI workflow runs formatting, Flutter analysis, unit/widget tests, debug and split-release APK builds, and an Android emulator launch smoke test. Downloadable APKs are published as workflow artifacts when the corresponding jobs complete successfully.
+The Android CI workflow runs formatting, Flutter analysis, unit/widget tests, debug and split-release APK builds, and an Android emulator launch smoke test. APK artifacts are accompanied by a checksum/provenance artifact containing the exact source commit, workflow run, Flutter version, and SHA-256 values. A verification report is uploaded for successful and failed runs. Release APKs produced by CI use the debug keystore and are for testing only.
 
 Check the [Actions page](https://github.com/abidemon0242/flutter-youtube-vidmate-clone/actions) for the exact commit and run result. A queued, cancelled, skipped, or `action_required` run is **not a pass**. Emulator smoke testing does not verify all device-specific behavior.
 

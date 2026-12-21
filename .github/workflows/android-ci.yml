@@ -5,7 +5,8 @@ on:
     branches:
       - main
       - "autofix/**"
-      - "fix/high-priority-bugs"
+      - "repair/**"
+      - "fix/**"
   pull_request:
   workflow_dispatch:
 
@@ -44,11 +45,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Inspect Dart formatter output
-        run: |
-          dart format --line-length 120 lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart
-          git diff -- lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart
-
       - name: Check formatting
         run: dart format --line-length 120 --output=none --set-exit-if-changed lib test
 
@@ -64,19 +60,54 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: tube-arena-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: tube-arena-debug-apk-${{ github.sha }}
+          path: |
+            build/app/outputs/flutter-apk/app-debug.apk
+            build/app/outputs/flutter-apk/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 7
 
       - name: Build split release APKs
         run: flutter build apk --release --split-per-abi --no-pub
 
+      - name: Record APK checksums and build provenance
+        env:
+          FLUTTER_VERSION: ${{ env.FLUTTER_VERSION }}
+        run: |
+          set -euo pipefail
+          output_dir=build/app/outputs/flutter-apk
+          test -s "$output_dir/app-debug.apk"
+          test -n "$(find "$output_dir" -maxdepth 1 -type f -name '*-release.apk' -print -quit)"
+          for apk in "$output_dir"/*.apk; do
+            (cd "$output_dir" && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
+          done
+          (cd "$output_dir" && sha256sum *.apk) > tube-arena-apk-checksums.txt
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "ref=$GITHUB_REF"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "flutter_version=$FLUTTER_VERSION"
+            echo "release_signing=debug-keystore (testing only)"
+          } > tube-arena-build-metadata.txt
+
       - name: Upload split release APKs
         uses: actions/upload-artifact@v7
         with:
-          name: tube-arena-release-apks
-          path: build/app/outputs/flutter-apk/*-release.apk
+          name: tube-arena-release-apks-${{ github.sha }}
+          path: |
+            build/app/outputs/flutter-apk/*-release.apk
+            build/app/outputs/flutter-apk/*-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build provenance and checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: tube-arena-build-provenance-${{ github.sha }}
+          path: |
+            tube-arena-apk-checksums.txt
+            tube-arena-build-metadata.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -92,7 +123,7 @@ jobs:
       - name: Download debug APK
         uses: actions/download-artifact@v8
         with:
-          name: tube-arena-debug-apk
+          name: tube-arena-debug-apk-${{ github.sha }}
 
       - name: Enable KVM
         run: |
@@ -116,6 +147,39 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: emulator-screenshot
+          name: emulator-screenshot-${{ github.sha }}
           path: emulator-screenshot.png
           if-no-files-found: ignore
+
+  verification-report:
+    name: Publish commit-bound verification report
+    needs:
+      - flutter-checks
+      - android-emulator-smoke-test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record workflow results
+        env:
+          FLUTTER_CHECKS_RESULT: ${{ needs.flutter-checks.result }}
+          EMULATOR_RESULT: ${{ needs.android-emulator-smoke-test.result }}
+        run: |
+          {
+            echo "# Tube Arena verification"
+            echo
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Ref: \`$GITHUB_REF\`"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
+            echo "- Flutter analysis, tests and APK builds: **$FLUTTER_CHECKS_RESULT**"
+            echo "- Android emulator install/launch smoke test: **$EMULATOR_RESULT**"
+            echo "- Release APKs from CI use the debug keystore and are for testing, not distribution."
+            echo
+            echo "The run status and uploaded artifacts are bound to this exact commit SHA."
+          } | tee verification-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verification report
+        uses: actions/upload-artifact@v7
+        with:
+          name: tube-arena-verification-${{ github.sha }}
+          path: verification-report.md
+          if-no-files-found: error
+          retention-days: 30
