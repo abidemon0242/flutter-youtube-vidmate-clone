@@ -57,16 +57,6 @@ jobs:
       - name: Build debug APK
         run: flutter build apk --debug --no-pub
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: tube-arena-debug-apk-${{ github.sha }}
-          path: |
-            build/app/outputs/flutter-apk/app-debug.apk
-            build/app/outputs/flutter-apk/app-debug.apk.sha256
-          if-no-files-found: error
-          retention-days: 7
-
       - name: Build split release APKs
         run: flutter build apk --release --split-per-abi --no-pub
 
@@ -90,6 +80,16 @@ jobs:
             echo "flutter_version=$FLUTTER_VERSION"
             echo "release_signing=debug-keystore (testing only)"
           } > tube-arena-build-metadata.txt
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: tube-arena-debug-apk-${{ github.sha }}
+          path: |
+            build/app/outputs/flutter-apk/app-debug.apk
+            build/app/outputs/flutter-apk/app-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload split release APKs
         uses: actions/upload-artifact@v7
