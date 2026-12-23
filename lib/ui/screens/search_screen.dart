@@ -202,7 +202,7 @@ class _SearchScreenState extends State<SearchScreen> {
               padding: const EdgeInsets.symmetric(vertical: 48),
               child: Center(
                 child: Text(
-                  result.isSample ? 'No matching sample videos.' : 'No videos found for this search.',
+                  result.isSample ? 'YouTube search is unavailable. Showing offline sample videos instead.' : 'No videos found for this search.',
                   textAlign: TextAlign.center,
                 ),
               ),

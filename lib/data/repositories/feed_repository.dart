@@ -60,10 +60,16 @@ class FeedRepository {
 
   List<VideoModel> _samples(String category, String query) {
     final q = query.toLowerCase();
-    return sampleVideos
+    final categorySamples = sampleVideos
         .where((v) => category == 'All' || v.category == category)
+        .toList();
+    final matching = categorySamples
         .where((v) => q.isEmpty || v.title.toLowerCase().contains(q) || v.channelName.toLowerCase().contains(q))
         .toList();
+
+    // Never leave search completely blank during an upstream outage. If no
+    // offline sample matches the query, show clearly-labelled sample content.
+    return matching.isNotEmpty || q.isEmpty ? matching : categorySamples;
   }
 }
 
