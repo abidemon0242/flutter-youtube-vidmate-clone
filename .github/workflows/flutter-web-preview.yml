@@ -34,6 +34,9 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
+      - name: Generate Flutter Web platform scaffold
+        run: flutter create --platforms=web .
+
       - name: Install dependencies
         run: flutter pub get
 
