@@ -1,4 +1,5 @@
 import 'package:go_router/go_router.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -109,6 +110,20 @@ class _TubeArenaAppState extends State<TubeArenaApp> {
     final themeMode = context.watch<ThemeController>().mode;
     final googleAuth = context.watch<GoogleAuthService>();
     final user = googleAuth.currentUser;
+
+    // The GitHub Pages build is a browser preview, not the production Android
+    // app. Keep the UI navigable without requiring Android Firebase options or
+    // OAuth credentials; authentication remains enforced on native platforms.
+    if (kIsWeb) {
+      return MaterialApp.router(
+        title: 'Tube Arena Preview',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: themeMode,
+        routerConfig: _router,
+      );
+    }
 
     // Keep app routes inaccessible until Firebase confirms an account.
     if (user == null) {
