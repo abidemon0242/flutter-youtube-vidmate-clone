@@ -111,19 +111,8 @@ class _TubeArenaAppState extends State<TubeArenaApp> {
     final googleAuth = context.watch<GoogleAuthService>();
     final user = googleAuth.currentUser;
 
-    // The GitHub Pages build is a browser preview, not the production Android
-    // app. Keep the UI navigable without requiring Android Firebase options or
-    // OAuth credentials; authentication remains enforced on native platforms.
-    if (kIsWeb) {
-      return MaterialApp.router(
-        title: 'Tube Arena Preview',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        themeMode: themeMode,
-        routerConfig: _router,
-      );
-    }
+    // Keep the sign-in screen visible on every platform, including the web preview.
+    // Web sign-in requires Firebase Web configuration before authentication can work.
 
     // Keep app routes inaccessible until Firebase confirms an account.
     if (user == null) {
