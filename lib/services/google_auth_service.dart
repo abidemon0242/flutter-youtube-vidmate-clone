@@ -58,6 +58,10 @@ class GoogleAuthService extends ChangeNotifier {
       _authStateSubscription ??= _auth.authStateChanges().listen((_) {
         if (!_disposed) notifyListeners();
       }, onError: (Object error) => debugPrint('Firebase auth-state stream failed: $error'));
+      // Give every visitor a Firebase identity before entering the app.
+      if (_auth.currentUser == null) {
+        await _auth.signInAnonymously();
+      }
       try {
         // The Web OAuth client ID is required on Android to request an ID token
         // for Firebase credential exchange. CI injects it from google-services.json.
@@ -157,7 +161,13 @@ class GoogleAuthService extends ChangeNotifier {
         throw StateError(_lastError!);
       }
 
-      await _auth.signInWithEmailLink(email: email, emailLink: link);
+      final currentUser = _auth.currentUser;
+      final emailCredential = EmailAuthProvider.credentialWithLink(email: email, emailLink: link);
+      if (currentUser?.isAnonymous == true) {
+        await currentUser!.linkWithCredential(emailCredential);
+      } else {
+        await _auth.signInWithCredential(emailCredential);
+      }
       await preferences.remove(_pendingEmailKey);
       _completedEmailLink = link;
       _lastError = null;
@@ -192,7 +202,13 @@ class GoogleAuthService extends ChangeNotifier {
         throw StateError('Google did not return an ID token. Check the Firebase OAuth configuration.');
       }
       final credential = GoogleAuthProvider.credential(idToken: idToken);
-      await _auth.signInWithCredential(credential);
+      final user = _auth.currentUser;
+      if (user?.isAnonymous == true) {
+        // Upgrade the guest identity instead of replacing it, preserving its UID and data.
+        await user!.linkWithCredential(credential);
+      } else {
+        await _auth.signInWithCredential(credential);
+      }
       _lastError = null;
     } on GoogleSignInException catch (error) {
       final message = mapGoogleSignInError(error);
@@ -290,6 +306,8 @@ class GoogleAuthService extends ChangeNotifier {
         }
       }
       await _auth.signOut();
+      // Sign-out returns the visitor to a fresh guest session.
+      await _auth.signInAnonymously();
     } catch (error) {
       _lastError = 'Sign-out failed: $error';
       throw StateError(_lastError!);
