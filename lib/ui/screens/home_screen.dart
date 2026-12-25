@@ -14,6 +14,7 @@ import '../../services/batch_download.dart';
 import '../../services/home_library_service.dart';
 import '../../providers/recommendation_settings.dart';
 import '../../services/youtube_extraction_service.dart';
+import '../../services/google_auth_service.dart';
 import '../widgets/download_options_sheet.dart';
 import '../widgets/theme_mode_button.dart';
 import '../widgets/video_card.dart';
@@ -685,6 +686,79 @@ class _HomeScreenState extends State<HomeScreen> {
     return const SizedBox.shrink();
   }
 
+  Future<void> _showAccountMenu() async {
+    final auth = context.read<GoogleAuthService>();
+    final user = auth.currentUser;
+    final isGuest = user?.isAnonymous ?? true;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.account_circle_outlined),
+              title: Text(isGuest ? 'Guest account' : (user?.email ?? 'Signed-in account')),
+              subtitle: Text(isGuest ? 'Your session is temporary until you link an account.' : 'Your account is connected.'),
+            ),
+            if (isGuest) ...[
+              ListTile(
+                leading: const Icon(Icons.g_mobiledata_rounded),
+                title: const Text('Continue with Google'),
+                onTap: () => Navigator.pop(sheetContext, 'google'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.email_outlined),
+                title: const Text('Continue with email'),
+                onTap: () => Navigator.pop(sheetContext, 'email'),
+              ),
+            ] else
+              ListTile(
+                leading: const Icon(Icons.logout_rounded),
+                title: const Text('Sign out'),
+                onTap: () => Navigator.pop(sheetContext, 'signout'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    try {
+      if (action == 'google') {
+        await auth.signIn();
+      } else if (action == 'email') {
+        final controller = TextEditingController();
+        final email = await showDialog<String>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Continue with email'),
+            content: TextField(
+              controller: controller,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(labelText: 'Email address'),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+                child: const Text('Send link'),
+              ),
+            ],
+          ),
+        );
+        controller.dispose();
+        if (email != null && email.contains('@')) {
+          await auth.sendEmailSignInLink(email);
+          if (mounted) _snack('Sign-in link sent. Open it on this device to finish linking your account.');
+        }
+      } else if (action == 'signout') {
+        await auth.signOut();
+      }
+    } catch (error) {
+      if (mounted) _snack(auth.lastError ?? 'Account action failed: $error');
+    }
+  }
+
   PreferredSizeWidget _normalBar() => AppBar(
     automaticallyImplyLeading: false,
     title: const Text('Tube Arena'),
@@ -705,6 +779,11 @@ class _HomeScreenState extends State<HomeScreen> {
         onPressed: () => context.push('/settings'),
         tooltip: 'Settings',
         icon: const Icon(Icons.settings_outlined),
+      ),
+      IconButton(
+        onPressed: _showAccountMenu,
+        tooltip: 'Account and sign in',
+        icon: const Icon(Icons.account_circle_outlined),
       ),
       const ThemeModeButton(),
     ],
