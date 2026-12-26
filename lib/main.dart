@@ -29,12 +29,7 @@ Future<void> main() async {
   final appLinks = AppLinks();
   appLinks.uriLinkStream.listen((uri) {
     unawaited(
-      _completeEmailLinkAfterInitialization(
-        authReady,
-        googleAuth,
-        uri.toString(),
-        'Email-link sign-in failed',
-      ),
+      _completeEmailLinkAfterInitialization(authReady, googleAuth, uri.toString(), 'Email-link sign-in failed'),
     );
   });
   unawaited(_handleInitialEmailLink(appLinks, authReady, googleAuth));
@@ -110,11 +105,7 @@ Future<void> _completeEmailLinkAfterInitialization(
   }
 }
 
-Future<void> _handleInitialEmailLink(
-  AppLinks appLinks,
-  Future<void> authReady,
-  GoogleAuthService googleAuth,
-) async {
+Future<void> _handleInitialEmailLink(AppLinks appLinks, Future<void> authReady, GoogleAuthService googleAuth) async {
   try {
     final initialLink = await appLinks.getInitialLink();
     if (initialLink == null) return;
