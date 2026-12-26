@@ -23,11 +23,11 @@ The current repair branch includes the following implementations. Some depend on
 
 - **Unofficial extraction is fragile:** The app uses `youtube_explode_dart`, which reverse-engineers YouTube. YouTube changes frequently break search, playback, and downloads. There is no permanent fix for this.
 - No YouTube Data API key is used or required by this project.
-- No Firebase or Google app sign-in is implemented. Local subscriptions are not access to a user's private YouTube subscriptions.
+- Firebase authentication supports anonymous guest sessions, Google sign-in, and passwordless email-link sign-in. Availability depends on valid Firebase configuration and matching Android OAuth signing fingerprints. Local subscriptions are not access to a user's private YouTube subscriptions.
 - Trending and Shorts discovery are search-derived, not official YouTube feeds.
 - Automatic bitrate adaptation based on measured throughput and configurable advanced prebuffering are not implemented.
 - Persistent automatic offline caching is not implemented; explicit downloads are separate from temporary playback buffering.
-- Actual player-network ad interception is not implemented. URL classification must not be described as a working in-player ad blocker.
+- No ad-blocking capability is integrated into the app.
 - Audio codec execution, stream merging, background service reliability, and notification behavior need Android runtime testing.
 - Physical testing on Redmi 12 / Android 15 / HyperOS has not yet been confirmed.
 
