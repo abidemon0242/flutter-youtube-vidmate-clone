@@ -37,20 +37,7 @@ Future<void> main() async {
       ),
     );
   });
-  unawaited(
-    appLinks.getInitialLink().then((initialLink) async {
-      if (initialLink != null) {
-        await _completeEmailLinkAfterInitialization(
-          authReady,
-          googleAuth,
-          initialLink.toString(),
-          'Initial email-link sign-in failed',
-        );
-      }
-    }).catchError((Object error) {
-      debugPrint('Could not read the initial app link: $error');
-    }),
-  );
+  unawaited(_handleInitialEmailLink(appLinks, authReady, googleAuth));
 
   // Load independent preferences concurrently so they don't serialize startup.
   final themeFuture = ThemeController.load();
@@ -120,5 +107,24 @@ Future<void> _completeEmailLinkAfterInitialization(
     await googleAuth.completeEmailSignInLink(link);
   } catch (error) {
     debugPrint('$failureMessage: $error');
+  }
+}
+
+Future<void> _handleInitialEmailLink(
+  AppLinks appLinks,
+  Future<void> authReady,
+  GoogleAuthService googleAuth,
+) async {
+  try {
+    final initialLink = await appLinks.getInitialLink();
+    if (initialLink == null) return;
+    await _completeEmailLinkAfterInitialization(
+      authReady,
+      googleAuth,
+      initialLink.toString(),
+      'Initial email-link sign-in failed',
+    );
+  } catch (error) {
+    debugPrint('Could not read the initial app link: $error');
   }
 }
