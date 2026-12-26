@@ -274,7 +274,6 @@ void main() {
       expect(Uri.parse(VideoModel.samplePlaybackUrl).isAbsolute, isTrue);
       expect(VideoModel.local(path: '/x/y.mp4', title: 'y').isLocal, isTrue);
     });
-
   });
 
   group('theme', () {
