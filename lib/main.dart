@@ -20,32 +20,27 @@ import 'services/youtube_extraction_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Restore Firebase authentication before constructing the app.
+  // Start Firebase session restoration immediately, but do not hold the first frame
+  // on a network-dependent anonymous sign-in.
   final googleAuth = GoogleAuthService();
-  await googleAuth.initialize();
+  final authReady = googleAuth.initialize();
 
-  // Complete passwordless email sign-in links from cold starts and live app links.
+  // Deep links are queued until Firebase has finished initializing.
   final appLinks = AppLinks();
   appLinks.uriLinkStream.listen((uri) {
     unawaited(
-      googleAuth.completeEmailSignInLink(uri.toString()).catchError((Object error) {
-        debugPrint('Email-link sign-in failed: $error');
-      }),
+      _completeEmailLinkAfterInitialization(authReady, googleAuth, uri.toString(), 'Email-link sign-in failed'),
     );
   });
-  final initialLink = await appLinks.getInitialLink();
-  if (initialLink != null) {
-    unawaited(
-      googleAuth.completeEmailSignInLink(initialLink.toString()).catchError((Object error) {
-        debugPrint('Initial email-link sign-in failed: $error');
-      }),
-    );
-  }
+  unawaited(_handleInitialEmailLink(appLinks, authReady, googleAuth));
 
-  // Read the saved theme first (at most 1 second) so the app doesn't flash the wrong theme.
-  final theme = await ThemeController.load();
-  final playbackSettings = await PlaybackSettings.load();
-  final recommendationSettings = await RecommendationSettings.load();
+  // Load independent preferences concurrently so they don't serialize startup.
+  final themeFuture = ThemeController.load();
+  final playbackSettingsFuture = PlaybackSettings.load();
+  final recommendationSettingsFuture = RecommendationSettings.load();
+  final theme = await themeFuture;
+  final playbackSettings = await playbackSettingsFuture;
+  final recommendationSettings = await recommendationSettingsFuture;
 
   final youtube = YoutubeExtractionService();
   final fileManager = LocalFileManagerService();
@@ -94,4 +89,33 @@ Future<void> _initializeInBackground(
   }
   await downloads.load();
   await mediaSession.initialize();
+}
+
+Future<void> _completeEmailLinkAfterInitialization(
+  Future<void> authReady,
+  GoogleAuthService googleAuth,
+  String link,
+  String failureMessage,
+) async {
+  try {
+    await authReady;
+    await googleAuth.completeEmailSignInLink(link);
+  } catch (error) {
+    debugPrint('$failureMessage: $error');
+  }
+}
+
+Future<void> _handleInitialEmailLink(AppLinks appLinks, Future<void> authReady, GoogleAuthService googleAuth) async {
+  try {
+    final initialLink = await appLinks.getInitialLink();
+    if (initialLink == null) return;
+    await _completeEmailLinkAfterInitialization(
+      authReady,
+      googleAuth,
+      initialLink.toString(),
+      'Initial email-link sign-in failed',
+    );
+  } catch (error) {
+    debugPrint('Could not read the initial app link: $error');
+  }
 }
