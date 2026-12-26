@@ -52,10 +52,13 @@ Future<void> main() async {
     }),
   );
 
-  // Read the saved theme first (at most 1 second) so the app doesn't flash the wrong theme.
-  final theme = await ThemeController.load();
-  final playbackSettings = await PlaybackSettings.load();
-  final recommendationSettings = await RecommendationSettings.load();
+  // Load independent preferences concurrently so they don't serialize startup.
+  final themeFuture = ThemeController.load();
+  final playbackSettingsFuture = PlaybackSettings.load();
+  final recommendationSettingsFuture = RecommendationSettings.load();
+  final theme = await themeFuture;
+  final playbackSettings = await playbackSettingsFuture;
+  final recommendationSettings = await recommendationSettingsFuture;
 
   final youtube = YoutubeExtractionService();
   final fileManager = LocalFileManagerService();
