@@ -106,7 +106,6 @@ Future<void> _initializeInBackground(
   await mediaSession.initialize();
 }
 
-
 Future<void> _completeEmailLinkAfterInitialization(
   Future<void> authReady,
   GoogleAuthService googleAuth,
