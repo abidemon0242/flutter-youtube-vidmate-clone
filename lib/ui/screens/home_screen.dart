@@ -689,6 +689,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _showAccountMenu() async {
     final auth = context.read<GoogleAuthService>();
     final user = auth.currentUser;
+    final isInitializing = !auth.isConfigured && auth.configurationError == null;
     final isGuest = user?.isAnonymous ?? true;
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -698,10 +699,22 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
-              title: Text(isGuest ? 'Guest account' : (user?.email ?? 'Signed-in account')),
-              subtitle: Text(isGuest ? 'Your session is temporary until you link an account.' : 'Your account is connected.'),
+              title: Text(
+                isInitializing
+                    ? 'Connecting account…'
+                    : isGuest
+                    ? 'Guest account'
+                    : (user?.email ?? 'Signed-in account'),
+              ),
+              subtitle: Text(
+                isInitializing
+                    ? 'Restoring your account session.'
+                    : isGuest
+                    ? 'Your session is temporary until you link an account.'
+                    : 'Your account is connected.',
+              ),
             ),
-            if (isGuest) ...[
+            if (!isInitializing && isGuest) ...[
               ListTile(
                 leading: const Icon(Icons.g_mobiledata_rounded),
                 title: const Text('Continue with Google'),
@@ -712,7 +725,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: const Text('Continue with email'),
                 onTap: () => Navigator.pop(sheetContext, 'email'),
               ),
-            ] else
+            ] else if (!isInitializing)
               ListTile(
                 leading: const Icon(Icons.logout_rounded),
                 title: const Text('Sign out'),
