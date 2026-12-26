@@ -44,6 +44,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Show main.dart formatted output (temporary diagnostic)
+        run: dart format --line-length 120 --output=show lib/main.dart
+
       - name: Inspect Dart formatter output
         run: |
           dart format --line-length 120 lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart
