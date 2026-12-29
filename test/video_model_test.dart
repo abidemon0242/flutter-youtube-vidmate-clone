@@ -31,7 +31,6 @@ void main() {
   });
 }
 
-
 void youtubeUrlValidationTests() {
   group('YouTube URL validation', () {
     test('accepts exact official YouTube hosts and valid 11-character IDs', () {
