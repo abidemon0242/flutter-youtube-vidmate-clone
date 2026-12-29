@@ -174,7 +174,16 @@ class YoutubeExtractionService {
 
   // ----------------------------------------------------- details / related
 
+  static bool _isValidVideoId(String videoId) => RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId);
+
+  static void _requireVideoId(String videoId) {
+    if (!_isValidVideoId(videoId)) {
+      throw const YoutubeServiceException('That is not a valid YouTube video ID.');
+    }
+  }
+
   Future<Video> _fullVideo(String videoId) async {
+    _requireVideoId(videoId);
     final cached = _videoCache[videoId];
     if (cached != null) return cached;
     final video = await _youtube.videos.get(videoId);
@@ -247,6 +256,7 @@ class YoutubeExtractionService {
   // -------------------------------------------------------------- streams
 
   Future<StreamManifest> manifest(String videoId, {bool fresh = false}) async {
+    _requireVideoId(videoId);
     final cached = _manifestCache[videoId];
     if (!fresh && cached != null && DateTime.now().difference(cached.fetchedAt) < _manifestTtl) {
       return cached.manifest;
@@ -319,7 +329,7 @@ class YoutubeExtractionService {
     const hosts = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be'};
     if (!hosts.contains(host)) return null;
     String? candidate;
-    if (host.endsWith('youtu.be')) {
+    if (host == 'youtu.be' || host == 'www.youtu.be') {
       candidate = uri.pathSegments.isEmpty ? null : uri.pathSegments.first;
     } else {
       candidate = uri.queryParameters['v'];
