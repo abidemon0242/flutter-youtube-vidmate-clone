@@ -318,8 +318,14 @@ class YoutubeExtractionService {
     final cached = _hlsCache[videoId];
     if (cached != null && DateTime.now().difference(cached.fetchedAt) < _manifestTtl) return cached.qualities;
     try {
-      final m = await _retryRequest('YouTube HLS manifest', () => _youtube.videos.streamsClient
-          .getManifest(videoId, ytClients: [YoutubeApiClient.ios], requireWatchPage: false));
+      final m = await _retryRequest(
+        'YouTube HLS manifest',
+        () => _youtube.videos.streamsClient.getManifest(
+          videoId,
+          ytClients: [YoutubeApiClient.ios],
+          requireWatchPage: false,
+        ),
+      );
       final qualities = playbackQualitiesFromStreams(m.streams).where((q) => q.isHls).toList();
       _hlsCache[videoId] = (qualities: qualities, fetchedAt: DateTime.now());
       return qualities;
