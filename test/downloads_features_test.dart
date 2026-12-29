@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,16 +21,29 @@ class _Source implements DownloadSource {
   final Map<int, List<int>> payloads;
   final List<int> starts = [];
   Completer<void>? gate;
+  Completer<void>? sizeGate;
+  Completer<void>? openGate;
   bool fail = false;
   bool ignoreRange = false;
+  bool stallBeforeFirstChunk = false;
 
   @override
-  Future<int> sizeOf(String videoId, int tag) async => payloads[tag]!.length;
+  Future<int> sizeOf(String videoId, int tag) async {
+    if (sizeGate != null) await sizeGate!.future;
+    return payloads[tag]!.length;
+  }
 
   @override
   Future<SourceStream> open(String videoId, int tag, {int start = 0}) async {
+    if (openGate != null) await openGate!.future;
     if (fail) throw Exception('network down');
     starts.add(start);
+    if (stallBeforeFirstChunk) {
+      return SourceStream(
+        totalBytes: payloads[tag]!.length,
+        bytes: Stream<List<int>>.periodic(const Duration(days: 1), (_) => [1]),
+      );
+    }
     final data = payloads[tag]!.sublist(ignoreRange ? 0 : start);
     final half = data.length ~/ 2;
     final currentGate = gate;
@@ -46,6 +60,7 @@ class _Source implements DownloadSource {
 class _Network implements NetworkMonitor {
   _Network(this.onWifi);
   bool onWifi;
+  bool failCheck = false;
   final _controller = StreamController<bool>.broadcast();
 
   void set(bool value) {
@@ -54,7 +69,10 @@ class _Network implements NetworkMonitor {
   }
 
   @override
-  Future<bool> isOnWifi() async => onWifi;
+  Future<bool> isOnWifi() async {
+    if (failCheck) throw StateError('network state unavailable');
+    return onWifi;
+  }
 
   @override
   Stream<bool> get onWifiChanged => _controller.stream;
@@ -62,11 +80,15 @@ class _Network implements NetworkMonitor {
 
 class _Notifier implements DownloadNotifier {
   final List<DownloadProgressInfo> progress = [];
+  final List<DownloadProgressInfo> waiting = [];
   final List<({String title, bool success, String? message})> results = [];
   int stops = 0;
 
   @override
   Future<void> showProgress(DownloadProgressInfo info) async => progress.add(info);
+
+  @override
+  Future<void> showWaiting(DownloadProgressInfo info) async => waiting.add(info);
 
   @override
   Future<void> stopProgress() async => stops++;
@@ -154,12 +176,22 @@ void main() {
     }
   });
 
-  DownloadsProvider makeProvider(_Source source, {FreeSpaceResolver? freeSpace, NetworkMonitor? network}) {
+  DownloadsProvider makeProvider(
+    _Source source, {
+    FreeSpaceResolver? freeSpace,
+    Future<File> Function()? stateFileResolver,
+    NetworkMonitor? network,
+    Duration downloadRequestTimeout = const Duration(seconds: 45),
+    Duration downloadIdleTimeout = const Duration(seconds: 45),
+  }) {
     final provider = DownloadsProvider(
       source: source,
       downloadsDirectoryResolver: () async => downloads,
       freeSpace: freeSpace,
+      stateFileResolver: stateFileResolver,
       network: network,
+      downloadRequestTimeout: downloadRequestTimeout,
+      downloadIdleTimeout: downloadIdleTimeout,
       merge: (video, audio, output) async {
         await File(output).writeAsBytes([...await File(video).readAsBytes(), ...await File(audio).readAsBytes()]);
         return true;
@@ -171,6 +203,165 @@ void main() {
 
   Future<DownloadEntry> start(DownloadsProvider provider, {DownloadOption option = _muxed, String title = 'Video'}) =>
       provider.start(videoId: 'abcdefghijk', title: title, channelName: 'Channel', thumbnailUrl: '', option: option);
+
+  group('download network timeouts', () {
+    test('fails visibly when manifest size lookup never responds', () async {
+      final source = _Source({18: List.filled(1000, 1)})..sizeGate = Completer<void>();
+      final provider = makeProvider(source, downloadRequestTimeout: const Duration(milliseconds: 30));
+
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(entry.error, contains('Timed out while checking the download source'));
+    });
+
+    test('fails visibly when opening the byte stream never responds', () async {
+      final source = _Source({18: List.filled(1000, 1)})..openGate = Completer<void>();
+      final provider = makeProvider(source, downloadRequestTimeout: const Duration(milliseconds: 30));
+
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(entry.error, contains('Timed out while connecting to the download source'));
+    });
+
+    test('fails visibly when the byte stream stops producing chunks', () async {
+      final source = _Source({18: List.filled(1000, 1)})..stallBeforeFirstChunk = true;
+      final provider = makeProvider(source, downloadIdleTimeout: const Duration(milliseconds: 30));
+
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(entry.error, contains('No download data arrived'));
+    });
+
+    testWidgets('shows connecting instead of 0 percent before the first byte', (tester) async {
+      final source = _Source({18: List.filled(1000, 1)})..stallBeforeFirstChunk = true;
+      final provider = makeProvider(source, downloadIdleTimeout: const Duration(minutes: 1));
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.downloading);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: provider,
+          child: MaterialApp(theme: AppTheme.lightTheme, home: const DownloadsScreen()),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Connecting to source...'), findsOneWidget);
+      await provider.pause(entry.id);
+    });
+  });
+
+  group('single download removal and recovery', () {
+    test('removing an unfinished download while keeping files removes partial data', () async {
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(source);
+      final entry = await start(provider);
+      await _waitFor(() => entry.receivedBytes == 500);
+
+      final deleted = await provider.remove(entry, deleteFile: false);
+
+      expect(deleted, isFalse);
+      expect(provider.items, isEmpty);
+      expect(await File(entry.singlePartPath).exists(), isFalse);
+      expect(await File(entry.savedPath).exists(), isFalse);
+    });
+
+    test('removing a completed download while keeping files preserves the output', () async {
+      final provider = makeProvider(_Source({18: List.filled(100, 3)}));
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+
+      final deleted = await provider.remove(entry, deleteFile: false);
+
+      expect(deleted, isFalse);
+      expect(provider.items, isEmpty);
+      expect(await File(entry.savedPath).exists(), isTrue);
+    });
+
+    test('restarts a completed download when its output was deleted externally', () async {
+      final source = _Source({18: List.filled(100, 7)});
+      final provider = makeProvider(source);
+      final first = await start(provider);
+      await _waitFor(() => first.status == DownloadStatus.completed);
+      await File(first.savedPath).delete();
+
+      final restarted = await start(provider);
+
+      expect(identical(restarted, first), isTrue);
+      await _waitFor(() => restarted.status == DownloadStatus.completed && File(restarted.savedPath).existsSync());
+      expect(source.starts, [0, 0]);
+      expect(await File(restarted.savedPath).exists(), isTrue);
+    });
+  });
+
+  group('download selection removal', () {
+    test('waits for an active download to stop before removing its record', () async {
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(source);
+      final entry = await start(provider);
+      await _waitFor(() => entry.receivedBytes == 500);
+
+      provider.toggleSelection(entry.id);
+      await provider.removeSelected();
+
+      expect(provider.items, isEmpty);
+      expect(provider.selectedIds, isEmpty);
+      expect(await File(entry.singlePartPath).exists(), isFalse);
+      expect(await File(entry.savedPath).exists(), isFalse);
+      await provider.flushSaves();
+      final stateFile = File('${tubeArena.path}/downloads.json');
+      if (await stateFile.exists()) {
+        expect(jsonDecode(await stateFile.readAsString()), isEmpty);
+      }
+    });
+
+    test('keeps a completed file when its record is removed', () async {
+      final provider = makeProvider(_Source({18: List.filled(100, 1)}));
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+
+      provider.toggleSelection(entry.id);
+      await provider.removeSelected();
+
+      expect(provider.items, isEmpty);
+      expect(await File(entry.savedPath).exists(), isTrue);
+    });
+  });
+
+  group('download persistence recovery', () {
+    test('a failed save does not block the next save', () async {
+      var failWrites = false;
+      final stateFile = File('${tubeArena.path}/downloads.json');
+      final provider = makeProvider(
+        _Source({18: List.filled(100, 1)}),
+        stateFileResolver: () async {
+          if (failWrites) throw FileSystemException('simulated storage failure');
+          return stateFile;
+        },
+      );
+
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+      await provider.flushSaves();
+      expect(await stateFile.exists(), isTrue);
+
+      failWrites = true;
+      provider.updatePath(entry.savedPath, entry.savedPath);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      failWrites = false;
+
+      // A second mutation queues a new write after the failed one.
+      provider.updatePath(entry.savedPath, entry.savedPath);
+      await provider.flushSaves();
+
+      final restored = jsonDecode(await stateFile.readAsString()) as List<dynamic>;
+      expect(restored, hasLength(1));
+      expect((restored.single as Map<String, dynamic>)['id'], entry.id);
+    });
+  });
 
   group('move to folder', () {
     test('moved downloads stay in sync and can still be deleted from Downloads', () async {
@@ -239,6 +430,65 @@ void main() {
     });
   });
 
+  group('library folder safety and cleanup', () {
+    test('custom folder names cannot collide by case', () async {
+      final files = LocalFileManagerService.withBaseDirectory(tubeArena);
+      expect(await files.createFolder('My Videos'), isTrue);
+      expect(await files.createFolder('my videos'), isFalse);
+      expect(
+        await files.getFolders().then(
+          (folders) => folders.where((folder) => folder.name.toLowerCase() == 'my videos').length,
+        ),
+        1,
+      );
+    });
+
+    test('storage size counts all library folders but excludes hidden and partial files', () async {
+      final files = LocalFileManagerService.withBaseDirectory(tubeArena);
+      await downloads.create(recursive: true);
+      await File('${downloads.path}/final.mp4').writeAsBytes(List.filled(10, 1));
+      await File('${downloads.path}/active.mp4.part').writeAsBytes(List.filled(90, 1));
+      await File('${downloads.path}/.hidden.mp4').writeAsBytes(List.filled(30, 1));
+      await File('${downloads.path}/index.tmp').writeAsBytes(List.filled(20, 1));
+
+      for (final entry in {
+        'Videos/video.mp4': 20,
+        'Audio/audio.m4a': 30,
+        'Shorts/short.mp4': 40,
+        'Important Shorts/important.mp4': 50,
+        'My Library/kept.mp4': 60,
+      }.entries) {
+        final file = File('${tubeArena.path}/${entry.key}');
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(List.filled(entry.value, 1));
+      }
+
+      expect(await files.getTotalStorageSize(), 210);
+    });
+
+    test('clear all downloads empties built-in folders but preserves custom folders', () async {
+      final files = LocalFileManagerService.withBaseDirectory(tubeArena);
+      for (final name in ['Downloads', 'Videos', 'Audio', 'Shorts', 'Important Shorts']) {
+        final folder = Directory('${tubeArena.path}/$name');
+        await folder.create(recursive: true);
+        await File('${folder.path}/item.bin').writeAsString('download');
+      }
+      final custom = Directory('${tubeArena.path}/My Files');
+      await custom.create(recursive: true);
+      final personal = File('${custom.path}/keep.txt')..writeAsStringSync('keep');
+      await File('${tubeArena.path}/downloads.json').writeAsString('[]');
+      await File('${tubeArena.path}/downloads.json.tmp').writeAsString('[]');
+
+      expect(await files.clearAllDownloads(), isTrue);
+      for (final name in ['Downloads', 'Videos', 'Audio', 'Shorts', 'Important Shorts']) {
+        expect(Directory('${tubeArena.path}/$name').listSync(), isEmpty);
+      }
+      expect(await personal.readAsString(), 'keep');
+      expect(await File('${tubeArena.path}/downloads.json').exists(), isFalse);
+      expect(await File('${tubeArena.path}/downloads.json.tmp').exists(), isFalse);
+    });
+  });
+
   group('free space', () {
     test('estimate counts source, merged output, transcode output, and reserve once', () {
       expect(estimateRequiredBytes(0, needsMerge: true), 0);
@@ -297,6 +547,56 @@ void main() {
       expect(entry.error, contains('Not enough storage'));
     });
 
+    test('rechecks remaining storage when resuming a partial download', () async {
+      var free = downloadSpaceReserve + 1000;
+      var checks = 0;
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(
+        source,
+        freeSpace: (_) async {
+          checks++;
+          return free;
+        },
+      );
+      final entry = await start(provider);
+      await _waitFor(() => entry.receivedBytes == 500);
+      await provider.pause(entry.id);
+      expect(entry.status, DownloadStatus.paused);
+
+      free = downloadSpaceReserve + 499;
+      await provider.resume(entry.id);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+
+      expect(checks, 2);
+      expect(entry.error, contains('Not enough storage'));
+      expect(await File(entry.singlePartPath).length(), 500);
+    });
+
+    test('marking a file removed resets progress before a retry', () async {
+      var free = downloadSpaceReserve + 1000;
+      var checks = 0;
+      final provider = makeProvider(
+        _Source({18: List.filled(1000, 1)}),
+        freeSpace: (_) async {
+          checks++;
+          return free;
+        },
+      );
+      final entry = await start(provider);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+      await File(entry.savedPath).delete();
+
+      provider.markFileRemoved(entry.savedPath);
+      expect(entry.status, DownloadStatus.failed);
+      expect(entry.receivedBytes, 0);
+
+      free = downloadSpaceReserve + 999;
+      await provider.retry(entry.id);
+      await _waitFor(() => entry.status == DownloadStatus.failed);
+      expect(checks, 2);
+      expect(entry.error, contains('Not enough storage'));
+    });
+
     test('unknown free space never blocks', () async {
       final provider = makeProvider(_Source({18: List.filled(100, 1)}), freeSpace: (_) async => null);
       final entry = await start(provider);
@@ -305,6 +605,29 @@ void main() {
   });
 
   group('Wi-Fi only', () {
+    test('Wi-Fi-only waiting uses a regular notification, not a foreground service', () async {
+      final notifier = _Notifier();
+      final network = _Network(false);
+      final source = _Source({18: List.generate(1000, (i) => i % 256)})..gate = Completer<void>();
+      final provider = makeProvider(source, network: network);
+      await provider.setWifiOnly(true);
+      final controller = DownloadNotificationController(provider, notifier, minInterval: Duration.zero);
+
+      final entry = await start(provider);
+      await _waitFor(() => notifier.waiting.isNotEmpty);
+      expect(entry.status, DownloadStatus.queued);
+      expect(notifier.waiting.last.text, 'Waiting for Wi-Fi');
+      expect(notifier.progress, isEmpty);
+
+      network.set(true);
+      await _waitFor(() => entry.receivedBytes == 500);
+      expect(notifier.progress, isNotEmpty);
+      source.gate!.complete();
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+      expect(notifier.stops, 1);
+      controller.dispose();
+    });
+
     test('queued downloads wait for Wi-Fi and start when it returns', () async {
       final network = _Network(false);
       final provider = makeProvider(_Source({18: List.filled(100, 1)}), network: network);
@@ -316,6 +639,23 @@ void main() {
       expect(provider.waitingForWifi, isTrue);
 
       network.set(true);
+      await _waitFor(() => entry.status == DownloadStatus.completed);
+      expect(provider.waitingForWifi, isFalse);
+    });
+
+    test('unknown network state does not bypass Wi-Fi-only protection', () async {
+      final network = _Network(false)..failCheck = true;
+      final provider = makeProvider(_Source({18: List.filled(100, 1)}), network: network);
+      await provider.setWifiOnly(true);
+
+      expect(provider.waitingForWifi, isTrue);
+      final entry = await start(provider);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(entry.status, DownloadStatus.queued);
+
+      network
+        ..failCheck = false
+        ..set(true);
       await _waitFor(() => entry.status == DownloadStatus.completed);
       expect(provider.waitingForWifi, isFalse);
     });
