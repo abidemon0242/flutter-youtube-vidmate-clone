@@ -36,6 +36,7 @@ class CompactVideoTile extends StatelessWidget {
                       CachedNetworkImage(
                         imageUrl: video.thumbnailUrl,
                         fit: BoxFit.cover,
+                        memCacheWidth: (160 * MediaQuery.devicePixelRatioOf(context)).round(),
                         placeholder: (_, _) => placeholder,
                         errorWidget: (_, _, _) => placeholder,
                       ),
