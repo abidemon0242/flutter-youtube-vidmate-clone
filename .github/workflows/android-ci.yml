@@ -118,12 +118,44 @@ jobs:
             -H "Content-Type: application/json" \
             --data "{\"source_run_id\":\"$SOURCE_RUN_ID\",\"source_repository\":\"abidemon0242/flutter-youtube-vidmate-clone\",\"source_artifact_name\":\"tube-arena-debug-apk\",\"package_name\":\"com.tubearena.app\",\"api_level\":\"35\"}"
 
+      - name: Prepare private release keystore
+        id: release-signing
+        env:
+          TUBE_ARENA_KEYSTORE_BASE64: ${{ secrets.TUBE_ARENA_KEYSTORE_BASE64 }}
+          TUBE_ARENA_KEYSTORE_PASSWORD: ${{ secrets.TUBE_ARENA_KEYSTORE_PASSWORD }}
+          TUBE_ARENA_KEY_ALIAS: ${{ secrets.TUBE_ARENA_KEY_ALIAS }}
+          TUBE_ARENA_KEY_PASSWORD: ${{ secrets.TUBE_ARENA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TUBE_ARENA_KEYSTORE_BASE64:-}" || -z "${TUBE_ARENA_KEYSTORE_PASSWORD:-}" || -z "${TUBE_ARENA_KEY_ALIAS:-}" || -z "${TUBE_ARENA_KEY_PASSWORD:-}" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release APK build skipped: private release signing secrets are not configured."
+            echo "Release APKs were not generated because a private keystore is not configured." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          SIGNING_DIR="$RUNNER_TEMP/tube-arena-signing"
+          mkdir -p "$SIGNING_DIR"
+          KEYSTORE_PATH="$SIGNING_DIR/upload-keystore.jks"
+          printf '%s' "$TUBE_ARENA_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+          echo "Private release keystore prepared." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build split release APKs
+        if: steps.release-signing.outputs.enabled == 'true'
+        env:
+          TUBE_ARENA_KEYSTORE_PATH: ${{ steps.release-signing.outputs.keystore_path }}
+          TUBE_ARENA_KEYSTORE_PASSWORD: ${{ secrets.TUBE_ARENA_KEYSTORE_PASSWORD }}
+          TUBE_ARENA_KEY_ALIAS: ${{ secrets.TUBE_ARENA_KEY_ALIAS }}
+          TUBE_ARENA_KEY_PASSWORD: ${{ secrets.TUBE_ARENA_KEY_PASSWORD }}
         run: |
           WEB_CLIENT_ID=$(jq -r '.client[]?.oauth_client[]? | select(.client_type == 3) | .client_id // empty' android/app/google-services.json | head -n1)
           flutter build apk --release --split-per-abi --no-pub --dart-define=GOOGLE_SERVER_CLIENT_ID="$WEB_CLIENT_ID"
 
       - name: Upload split release APKs
+        if: steps.release-signing.outputs.enabled == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: tube-arena-release-apks

@@ -37,6 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late final ScrollController _scrollController;
   late Future<FeedResult> _future = _load();
   final Map<String, VideoModel> _selected = {};
+  bool _autoLoading = false;
   bool _batchRunning = false;
   String _batchLabel = '';
 
@@ -48,14 +49,24 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients || _scrollController.position.extentAfter > 500) return;
+    if (_autoLoading || !_scrollController.hasClients || _scrollController.position.extentAfter > 500) return;
     final current = _future;
-    unawaited(
-      current.then((result) {
-        if (!mounted || !_scrollController.hasClients) return;
-        if (_scrollController.position.extentAfter <= 500) unawaited(result.feed.loadMore());
-      }),
-    );
+    // Set the guard synchronously before awaiting the page future; scroll
+    // notifications can fire many times in the same frame.
+    _autoLoading = true;
+    unawaited(() async {
+      try {
+        final result = await current;
+        if (!mounted || !identical(current, _future) || !_scrollController.hasClients) return;
+        if (_scrollController.position.extentAfter <= 500) {
+          await result.feed.loadMore();
+        }
+      } catch (error) {
+        debugPrint('Automatic feed pagination failed: $error');
+      } finally {
+        _autoLoading = false;
+      }
+    }());
   }
 
   @override
@@ -156,7 +167,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   List<VideoModel> _visibleVideos(List<VideoModel> source) {
+    // Search is remote for discovery feeds, but these sections are already
+    // local collections. Apply the same search box locally instead of
+    // silently ignoring the query in Watch Later, History, and Subscriptions.
+    final localSearch = _query.trim().toLowerCase();
+    final searchLocalCollection = const {'Watch Later', 'History', 'Subscriptions'}.contains(_section);
     var videos = source.where((video) {
+      if (searchLocalCollection && localSearch.isNotEmpty) {
+        final title = video.title.toLowerCase();
+        final channel = video.channelName.toLowerCase();
+        if (!title.contains(localSearch) && !channel.contains(localSearch)) return false;
+      }
       if (_category > 0 && video.category != _categoryName) return false;
       final preferences = context.read<RecommendationSettings>();
       if (_section != 'Subscriptions' && preferences.isHidden(video.channelName)) return false;
@@ -235,18 +256,22 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     final youtube = context.read<YoutubeExtractionService>();
     final navigator = Navigator.of(context, rootNavigator: true);
-    // Looking a video up can take a few seconds; block repeat taps meanwhile.
-    showDialog<void>(
+    // Keep a reference to this exact dialog route. If the Home route is
+    // removed while metadata is loading, never pop an unrelated route.
+    final progressRoute = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const PopScope(canPop: false, child: Center(child: CircularProgressIndicator())),
     );
+    unawaited(navigator.push<void>(progressRoute));
     try {
       final video = await youtube.getVideo(link);
-      navigator.pop();
-      if (mounted) context.push('/watch', extra: video);
+      if (navigator.mounted && progressRoute.isActive) navigator.removeRoute(progressRoute);
+      if (!mounted || !navigator.mounted) return;
+      context.push('/watch', extra: video);
     } catch (error) {
-      navigator.pop();
+      if (navigator.mounted && progressRoute.isActive) navigator.removeRoute(progressRoute);
+      if (!mounted) return;
       _snack(error is YoutubeServiceException ? error.message : 'Could not open this video.');
     }
   }
@@ -526,6 +551,37 @@ class _HomeScreenState extends State<HomeScreen> {
                   if (snapshot.connectionState != ConnectionState.done) {
                     return const Center(child: CircularProgressIndicator());
                   }
+                  if (snapshot.hasError) {
+                    final error = snapshot.error;
+                    debugPrint('Home feed load failed: $error');
+                    final message = error is YoutubeServiceException
+                        ? error.message
+                        : 'Unexpected feed error (${error?.runtimeType ?? 'unknown'}).';
+                    return RefreshIndicator(
+                      onRefresh: () async {
+                        _reload(refresh: true);
+                        try {
+                          await _future;
+                        } catch (_) {
+                          // The FutureBuilder renders the error after the retry completes.
+                        }
+                      },
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Card(
+                            child: ListTile(
+                              leading: const Icon(Icons.cloud_off_rounded, color: AppColors.warning),
+                              title: const Text('Could not load videos'),
+                              subtitle: Text(message),
+                              trailing: TextButton(onPressed: () => _reload(refresh: true), child: const Text('Retry')),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   final result = snapshot.data ?? FeedResult.empty();
                   return RefreshIndicator(
                     onRefresh: () async {
@@ -689,6 +745,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _showAccountMenu() async {
     final auth = context.read<GoogleAuthService>();
     final user = auth.currentUser;
+    final isInitializing = !auth.isConfigured && auth.configurationError == null;
     final isGuest = user?.isAnonymous ?? true;
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -698,10 +755,22 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
-              title: Text(isGuest ? 'Guest account' : (user?.email ?? 'Signed-in account')),
-              subtitle: Text(isGuest ? 'Your session is temporary until you link an account.' : 'Your account is connected.'),
+              title: Text(
+                isInitializing
+                    ? 'Connecting account…'
+                    : isGuest
+                    ? 'Guest account'
+                    : (user?.email ?? 'Signed-in account'),
+              ),
+              subtitle: Text(
+                isInitializing
+                    ? 'Restoring your account session.'
+                    : isGuest
+                    ? 'Your session is temporary until you link an account.'
+                    : 'Your account is connected.',
+              ),
             ),
-            if (isGuest) ...[
+            if (!isInitializing && isGuest) ...[
               ListTile(
                 leading: const Icon(Icons.g_mobiledata_rounded),
                 title: const Text('Continue with Google'),
@@ -712,7 +781,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: const Text('Continue with email'),
                 onTap: () => Navigator.pop(sheetContext, 'email'),
               ),
-            ] else
+            ] else if (!isInitializing)
               ListTile(
                 leading: const Icon(Icons.logout_rounded),
                 title: const Text('Sign out'),

@@ -194,13 +194,17 @@ class DownloadsProvider extends ChangeNotifier {
     MergeFunction? merge,
     Future<Directory> Function()? downloadsDirectoryResolver,
     FreeSpaceResolver? freeSpace,
+    Future<File> Function()? stateFileResolver,
     NetworkMonitor? network,
     this.maxConcurrent = 2,
+    this.downloadRequestTimeout = const Duration(seconds: 45),
+    this.downloadIdleTimeout = const Duration(seconds: 45),
   }) : _source = source,
        _merge =
            merge ?? ((v, a, o) => FFmpegMergeService().mergeVideoAndAudio(videoPath: v, audioPath: a, outputPath: o)),
        _downloadsDirectoryResolver = downloadsDirectoryResolver ?? defaultDownloadsDirectory,
        _freeSpace = freeSpace,
+       _stateFileResolver = stateFileResolver,
        _network = network {
     _networkSubscription = network?.onWifiChanged.listen(_onWifiChanged);
   }
@@ -218,9 +222,16 @@ class DownloadsProvider extends ChangeNotifier {
   final MergeFunction _merge;
   final Future<Directory> Function() _downloadsDirectoryResolver;
   final FreeSpaceResolver? _freeSpace;
+  final Future<File> Function()? _stateFileResolver;
   final NetworkMonitor? _network;
   StreamSubscription<bool>? _networkSubscription;
   final int maxConcurrent;
+
+  /// Maximum wait for manifest/stream setup before a task fails visibly.
+  final Duration downloadRequestTimeout;
+
+  /// Maximum time the byte stream may remain idle between chunks.
+  final Duration downloadIdleTimeout;
 
   bool _wifiOnly = false;
   bool? _onWifi;
@@ -234,16 +245,21 @@ class DownloadsProvider extends ChangeNotifier {
   final Set<String> _stopRequested = {};
   final Map<String, Completer<void>> _finished = {};
   bool _loaded = false;
+  bool _disposed = false;
   Future<void>? _loading;
   DateTime _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
 
   set source(DownloadSource value) => _source = value;
 
+  void _notifyIfAlive() {
+    if (!_disposed) notifyListeners();
+  }
+
   /// When true, downloads only run on Wi-Fi (or another unmetered network).
   bool get wifiOnly => _wifiOnly;
 
   /// True when queued downloads are held back until Wi-Fi is available.
-  bool get waitingForWifi => _wifiOnly && _onWifi == false;
+  bool get waitingForWifi => _wifiOnly && _onWifi != true;
 
   /// Maximum number of retained Shorts; null means no count-based limit.
   int? get shortsLimit => _shortsLimit;
@@ -256,14 +272,14 @@ class DownloadsProvider extends ChangeNotifier {
     _shortsLimit = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(shortsLimitPreferenceKey, value ?? -1);
-    notifyListeners();
+    _notifyIfAlive();
   }
 
   Future<void> setWifiOnly(bool value) async {
     if (_wifiOnly == value) return;
     _wifiOnly = value;
     if (value) await _refreshWifi();
-    notifyListeners();
+    _notifyIfAlive();
     try {
       await (await SharedPreferences.getInstance()).setBool(wifiOnlyPreferenceKey, value);
     } catch (error) {
@@ -289,7 +305,7 @@ class DownloadsProvider extends ChangeNotifier {
   Future<void> _onWifiChanged(bool onWifi) async {
     if (_onWifi == onWifi) return;
     _onWifi = onWifi;
-    notifyListeners();
+    _notifyIfAlive();
     if (waitingForWifi) {
       await _holdForWifi();
     } else {
@@ -320,6 +336,8 @@ class DownloadsProvider extends ChangeNotifier {
   // ------------------------------------------------------------ persistence
 
   Future<File> _stateFile() async {
+    final resolver = _stateFileResolver;
+    if (resolver != null) return resolver();
     final dir = await _downloadsDirectoryResolver();
     return File('${dir.parent.path}/downloads.json');
   }
@@ -354,6 +372,8 @@ class DownloadsProvider extends ChangeNotifier {
               if (entry.status == DownloadStatus.completed && !await File(entry.savedPath).exists()) {
                 entry
                   ..status = DownloadStatus.failed
+                  ..receivedBytes = 0
+                  ..totalBytes = entry.option.sizeBytes
                   ..error = 'File was removed from the device.';
               }
               if (_items.every((e) => e.id != entry.id)) _items.add(entry);
@@ -367,13 +387,14 @@ class DownloadsProvider extends ChangeNotifier {
       debugPrint('Could not load downloads: $error');
     }
     _loaded = true;
-    notifyListeners();
+    _notifyIfAlive();
   }
 
   Future<void> _saveChain = Future<void>.value();
 
   // Saves run one at a time so concurrent writes never race on the temp file.
-  Future<void> _save() => _saveChain = _saveChain.then((_) => _writeState());
+  // A failed write must not poison the queue: the next save gets a fresh attempt.
+  Future<void> _save() => _saveChain = _saveChain.catchError((_) {}).then((_) => _writeState());
 
   /// Completes once every queued save has been written (used by tests).
   @visibleForTesting
@@ -386,25 +407,41 @@ class DownloadsProvider extends ChangeNotifier {
   }
 
   Future<void> _writeState() async {
+    File? tmp;
     try {
       final file = await _stateFile();
       await file.parent.create(recursive: true);
-      final tmp = File('${file.path}.tmp');
-      await tmp.writeAsString(jsonEncode(_items.map((e) => e.toJson()).toList()));
+      tmp = File('${file.path}.tmp');
+      await tmp.writeAsString(jsonEncode(_items.map((e) => e.toJson()).toList()), flush: true);
       await tmp.rename(file.path);
     } catch (error) {
+      if (tmp != null) {
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {
+          // Preserve the original persistence error.
+        }
+      }
       debugPrint('Could not save downloads: $error');
+      rethrow;
     }
   }
 
   void _changed({bool persist = true, bool throttle = false}) {
+    if (_disposed) return;
     if (throttle) {
       final now = DateTime.now();
       if (now.difference(_lastNotify) < const Duration(milliseconds: 250)) return;
       _lastNotify = now;
     }
-    notifyListeners();
-    if (persist) unawaited(_save());
+    _notifyIfAlive();
+    if (persist) {
+      unawaited(
+        _save().catchError((Object error) {
+          debugPrint('Download list is not yet saved; a later change will retry: $error');
+        }),
+      );
+    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -426,6 +463,27 @@ class DownloadsProvider extends ChangeNotifier {
     final id = '$videoId-${option.key}${isShort ? '-short' : ''}';
     final existing = byId(id);
     if (existing != null) {
+      // A completed record can outlive a file deleted externally (Files,
+      // Gallery, USB, etc.). Treat a missing or empty output as recoverable
+      // instead of reporting a download that is no longer on the device.
+      if (existing.status == DownloadStatus.completed) {
+        var outputAvailable = false;
+        try {
+          final output = File(existing.savedPath);
+          outputAvailable = await output.exists() && await output.length() > 0;
+        } catch (_) {
+          outputAvailable = false;
+        }
+        if (!outputAvailable) {
+          await _deleteParts(existing);
+          existing
+            ..status = DownloadStatus.failed
+            ..receivedBytes = 0
+            ..totalBytes = existing.option.sizeBytes
+            ..error = 'File was removed from the device.';
+          _changed();
+        }
+      }
       if (existing.canResume) await resume(existing.id);
       return existing;
     }
@@ -487,22 +545,26 @@ class DownloadsProvider extends ChangeNotifier {
     required bool needsMerge,
     int estimatedOutputBytes = 0,
   }) async {
-    final resolver = _freeSpace;
     final needed = estimateRequiredBytes(
       streamBytes,
       needsMerge: needsMerge,
       estimatedOutputBytes: estimatedOutputBytes,
     );
-    if (resolver == null || needed <= 0) return;
+    await _ensureRequiredSpace(directory, needed);
+  }
+
+  Future<void> _ensureRequiredSpace(String directory, int neededBytes) async {
+    final resolver = _freeSpace;
+    if (resolver == null || neededBytes <= 0) return;
     int? free;
     try {
       free = await resolver(directory);
     } catch (_) {
       free = null;
     }
-    if (free != null && free < needed) {
+    if (free != null && free < neededBytes) {
       throw DownloadException(
-        'Not enough storage. This download needs about ${formatByteCount(needed)} '
+        'Not enough storage. This download needs about ${formatByteCount(neededBytes)} '
         'but only ${formatByteCount(free)} is free.',
       );
     }
@@ -531,11 +593,34 @@ class DownloadsProvider extends ChangeNotifier {
             ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
       if (candidates.isEmpty) return;
       final oldest = candidates.first;
-      if (await File(oldest.savedPath).exists() && !await _deleteManaged(oldest.savedPath)) return;
+      final wasSelected = _selectedIds.contains(oldest.id);
+
+      // Persist the list change before deleting media. If persistence fails,
+      // restore the in-memory record and leave its file untouched.
       _items.remove(oldest);
       _selectedIds.remove(oldest.id);
-      await _save();
-      notifyListeners();
+      try {
+        await _save();
+      } catch (error) {
+        _items.add(oldest);
+        if (wasSelected) _selectedIds.add(oldest.id);
+        _notifyIfAlive();
+        debugPrint('Shorts rotation paused because the library could not be saved: $error');
+        return;
+      }
+
+      if (await File(oldest.savedPath).exists() && !await _deleteManaged(oldest.savedPath)) {
+        _items.add(oldest);
+        if (wasSelected) _selectedIds.add(oldest.id);
+        try {
+          await _save();
+        } catch (error) {
+          debugPrint('Could not restore the Shorts record after a file-delete failure: $error');
+        }
+        _notifyIfAlive();
+        return;
+      }
+      _notifyIfAlive();
     }
   }
 
@@ -573,6 +658,9 @@ class DownloadsProvider extends ChangeNotifier {
     await target.create(recursive: true);
     final source = File(entry.savedPath);
     if (!await source.exists()) return;
+    // A protected Short may already download directly into this folder when
+    // it is resumed. Do not rename it to an unnecessary "(2)" filename.
+    if (source.parent.absolute.path == target.absolute.path) return;
     final destination = _uniquePath(target, safeFileName(entry.title), entry.option.extension);
     await source.rename(destination);
     entry.savedPath = destination;
@@ -597,6 +685,21 @@ class DownloadsProvider extends ChangeNotifier {
     if (changed) _changed();
   }
 
+  /// Rewrites persisted download paths when a Library folder is renamed.
+  /// Derived part-file paths are updated automatically because they use savedPath.
+  void updateFolderPath(String oldFolderPath, String newFolderPath) {
+    final oldPrefix = oldFolderPath.endsWith(Platform.pathSeparator)
+        ? oldFolderPath
+        : '$oldFolderPath${Platform.pathSeparator}';
+    var changed = false;
+    for (final entry in _items) {
+      if (!entry.savedPath.startsWith(oldPrefix)) continue;
+      entry.savedPath = '$newFolderPath${entry.savedPath.substring(oldFolderPath.length)}';
+      changed = true;
+    }
+    if (changed) _changed();
+  }
+
   Future<void> pause(String id) async {
     final entry = byId(id);
     if (entry == null || !entry.isActive || entry.status == DownloadStatus.merging) return;
@@ -607,7 +710,9 @@ class DownloadsProvider extends ChangeNotifier {
     final entry = byId(id);
     if (entry == null || !entry.canResume) return;
     try {
-      if (entry.isShort) await _ensureShortCapacity();
+      // A protected Short already owns a protected slot. It must remain
+      // resumable even when protected Shorts have reached the configured cap.
+      if (entry.isShort && !entry.isProtected) await _ensureShortCapacity();
       entry
         ..status = DownloadStatus.queued
         ..error = null;
@@ -627,37 +732,54 @@ class DownloadsProvider extends ChangeNotifier {
     final entry = byId(id);
     if (entry == null) return;
     final wasMerging = entry.status == DownloadStatus.merging;
-    await _stop(entry, DownloadStatus.canceled);
+    final stopped = await _stop(entry, DownloadStatus.canceled);
+    if (!stopped) return;
     await _deleteParts(entry);
     if (wasMerging) await _deleteManaged(entry.savedPath);
     entry.receivedBytes = 0;
     _changed();
   }
 
-  Future<void> _stop(DownloadEntry entry, DownloadStatus status) async {
+  Future<bool> _stop(DownloadEntry entry, DownloadStatus status) async {
     if (_running.contains(entry.id)) {
       final wasMerging = entry.status == DownloadStatus.merging;
       _stopRequested.add(entry.id);
-      unawaited(_subscriptions.remove(entry.id)?.cancel());
+      final subscription = _subscriptions.remove(entry.id);
+      if (subscription != null) {
+        try {
+          await subscription.cancel().timeout(const Duration(seconds: 2));
+        } on TimeoutException {
+          debugPrint('Download stream cancellation is taking longer than expected.');
+        }
+      }
       entry.status = status;
       _changed();
       if (wasMerging) {
-        // FFmpeg must exit before its input or output files are touched.
-        await FFmpegMergeService.cancelForOutput(entry.savedPath);
-        await _finished[entry.id]?.future;
-      } else {
-        // A network stream may be stalled; the worker also polls the stop flag.
-        await _finished[entry.id]?.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+        // Bound the cancellation request too; the worker completion wait
+        // below is the final gate before callers may touch its files.
+        try {
+          await FFmpegMergeService.cancelForOutput(entry.savedPath).timeout(const Duration(seconds: 3));
+        } on TimeoutException {
+          debugPrint('FFmpeg cancellation request timed out for ${entry.id}');
+        }
+      }
+      try {
+        await _finished[entry.id]?.future.timeout(const Duration(seconds: 12));
+      } on TimeoutException {
+        debugPrint('Download ${entry.id} is still stopping; leaving its files untouched.');
+        return false;
       }
     }
+    if (_disposed) return !_running.contains(entry.id);
     entry.status = status;
     _changed();
+    return !_running.contains(entry.id);
   }
 
   // ------------------------------------------------------------- execution
 
   void _pump() {
-    if (_source == null || waitingForWifi) return;
+    if (_disposed || _source == null || waitingForWifi) return;
     for (final entry in _items.reversed) {
       if (_running.length >= maxConcurrent) break;
       if (entry.status == DownloadStatus.queued && !_running.contains(entry.id)) {
@@ -688,28 +810,49 @@ class DownloadsProvider extends ChangeNotifier {
       // Real sizes from a fresh manifest, so progress is accurate.
       final sizes = <int>[];
       for (final part in parts) {
-        sizes.add(await source.sizeOf(entry.videoId, part.tag));
+        try {
+          sizes.add(await source.sizeOf(entry.videoId, part.tag).timeout(downloadRequestTimeout));
+        } on TimeoutException {
+          throw const DownloadException(
+            'Timed out while checking the download source. Check your connection and retry.',
+          );
+        }
       }
       final total = sizes.fold<int>(0, (a, b) => a + b);
       if (total > 0) entry.totalBytes = total;
-      if (entry.receivedBytes == 0) {
-        final freshOption = DownloadOption(
-          kind: option.kind,
-          label: option.label,
-          container: option.container,
-          videoTag: option.videoTag,
-          audioTag: option.audioTag,
-          sizeBytes: total,
-          detail: option.detail,
-          audioOutputBitrate: option.audioOutputBitrate,
-          audioSourceBitrateKbps: option.audioSourceBitrateKbps,
-        );
-        await _ensureSpace(
-          File(entry.savedPath).parent.path,
-          total,
-          needsMerge: option.needsMerge,
-          estimatedOutputBytes: estimateAudioOutputBytes(freshOption),
-        );
+      final freshOption = DownloadOption(
+        kind: option.kind,
+        label: option.label,
+        container: option.container,
+        videoTag: option.videoTag,
+        audioTag: option.audioTag,
+        sizeBytes: total,
+        detail: option.detail,
+        audioOutputBitrate: option.audioOutputBitrate,
+        audioSourceBitrateKbps: option.audioSourceBitrateKbps,
+      );
+
+      if (total > 0) {
+        var remainingInputBytes = 0;
+        for (var i = 0; i < parts.length; i++) {
+          var existingBytes = 0;
+          final partFile = File(parts[i].path);
+          if (await partFile.exists()) existingBytes = await partFile.length();
+          // Older versions stored the separate audio part beside the final
+          // output. Include it in the estimate before it is migrated below.
+          if (parts[i].path == entry.audioPartPath && existingBytes == 0) {
+            final legacyAudioPart = File(entry.legacyAudioPartPath);
+            if (await legacyAudioPart.exists()) existingBytes = await legacyAudioPart.length();
+          }
+          final expectedBytes = sizes[i];
+          if (expectedBytes > 0) {
+            final reusableBytes = existingBytes <= expectedBytes ? existingBytes : 0;
+            remainingInputBytes += expectedBytes - reusableBytes;
+          }
+        }
+        final outputBytes = option.needsMerge ? total : estimateAudioOutputBytes(freshOption);
+        final requiredBytes = remainingInputBytes + outputBytes + downloadSpaceReserve;
+        await _ensureRequiredSpace(File(entry.savedPath).parent.path, requiredBytes);
       }
 
       var doneBefore = 0;
@@ -782,6 +925,9 @@ class DownloadsProvider extends ChangeNotifier {
           ..error = switch (error) {
             YoutubeServiceException(:final message) => message,
             DownloadException(:final message) => message,
+            TimeoutException() =>
+              'No download data arrived for ${(downloadIdleTimeout.inMilliseconds / 1000).ceil()} seconds. '
+                  'Check your connection and retry.',
             _ => error.toString(),
           };
         debugPrint('Download ${entry.id} failed: $error');
@@ -808,24 +954,33 @@ class DownloadsProvider extends ChangeNotifier {
     if (size > 0 && have == size) return;
     if (_stopRequested.contains(entry.id)) throw _Cancelled();
 
-    final stream = await _source!.open(entry.videoId, tag, start: have);
+    late final SourceStream stream;
+    try {
+      stream = await _source!.open(entry.videoId, tag, start: have).timeout(downloadRequestTimeout);
+    } on TimeoutException {
+      throw const DownloadException(
+        'Timed out while connecting to the download source. Check your connection and retry.',
+      );
+    }
     final sink = file.openWrite(mode: FileMode.append);
     final completer = Completer<void>();
-    final subscription = stream.bytes.listen(
-      (chunk) {
-        sink.add(chunk);
-        have += chunk.length;
-        entry.receivedBytes = doneBefore + have;
-        _changed(persist: false, throttle: true);
-      },
-      onError: (Object error) {
-        if (!completer.isCompleted) completer.completeError(error);
-      },
-      onDone: () {
-        if (!completer.isCompleted) completer.complete();
-      },
-      cancelOnError: true,
-    );
+    final subscription = stream.bytes
+        .timeout(downloadIdleTimeout)
+        .listen(
+          (chunk) {
+            sink.add(chunk);
+            have += chunk.length;
+            entry.receivedBytes = doneBefore + have;
+            _changed(persist: false, throttle: true);
+          },
+          onError: (Object error) {
+            if (!completer.isCompleted) completer.completeError(error);
+          },
+          onDone: () {
+            if (!completer.isCompleted) completer.complete();
+          },
+          cancelOnError: true,
+        );
     _subscriptions[entry.id] = subscription;
     try {
       // cancel() on the subscription never calls onDone, so also watch for stop requests.
@@ -856,42 +1011,62 @@ class DownloadsProvider extends ChangeNotifier {
   void toggleSelection(String id) {
     if (byId(id) == null) return;
     if (!_selectedIds.add(id)) _selectedIds.remove(id);
-    notifyListeners();
+    _notifyIfAlive();
   }
 
   void selectAll() {
     _selectedIds
       ..clear()
       ..addAll(_items.map((e) => e.id));
-    notifyListeners();
+    _notifyIfAlive();
   }
 
   void clearSelection() {
     if (_selectedIds.isEmpty) return;
     _selectedIds.clear();
-    notifyListeners();
+    _notifyIfAlive();
   }
 
-  /// Removes selected records without deleting their files.
-  void removeSelected() {
+  /// Removes selected records without deleting completed files.
+  ///
+  /// Active downloads are stopped and their partial files are cleaned before
+  /// their records are removed. If a task cannot stop within the bounded wait,
+  /// its record remains visible so a later retry cannot orphan a live writer.
+  Future<void> removeSelected() async {
+    var changed = false;
     for (final id in _selectedIds.toList()) {
       final entry = byId(id);
-      if (entry != null && entry.isActive) unawaited(cancel(id));
+      if (entry != null) {
+        if (entry.isActive || _running.contains(id)) {
+          final stopped = await _stop(entry, DownloadStatus.canceled);
+          if (!stopped) continue;
+        }
+        if (entry.status != DownloadStatus.completed) {
+          await _deleteParts(entry);
+          // A merge/transcode may have left a partial output at the final path.
+          await _deleteManaged(entry.savedPath);
+        }
+        _items.removeWhere((item) => item.id == id);
+      }
+      _selectedIds.remove(id);
+      changed = true;
     }
-    _items.removeWhere((item) => _selectedIds.contains(item.id));
-    _selectedIds.clear();
-    _changed();
+    if (changed) _changed();
   }
 
   /// Removes a record from the list. With [deleteFile], also deletes its file
   /// (only inside the managed downloads folder) and any partial data. The
   /// record is removed even when there is no file left to delete.
   Future<bool> remove(DownloadEntry item, {bool deleteFile = true}) async {
-    if (item.isActive) await _stop(item, DownloadStatus.canceled);
+    if (item.isActive && !await _stop(item, DownloadStatus.canceled)) return false;
     var fileDeleted = false;
-    if (deleteFile) {
-      await _deleteParts(item);
-      fileDeleted = await _deleteManaged(item.savedPath);
+    // Partial stream files and incomplete FFmpeg output are never user-owned
+    // completed files. Clean them even when the user chooses to keep files.
+    await _deleteParts(item);
+    final preserveCompletedFile = !deleteFile && item.status == DownloadStatus.completed;
+    if (!preserveCompletedFile) {
+      final deleted = await _deleteManaged(item.savedPath);
+      if (deleteFile) fileDeleted = deleted;
     }
     _items.removeWhere((entry) => entry.id == item.id);
     _selectedIds.remove(item.id);
@@ -907,6 +1082,8 @@ class DownloadsProvider extends ChangeNotifier {
       if (entry.status == DownloadStatus.completed && entry.savedPath == path) {
         entry
           ..status = DownloadStatus.failed
+          ..receivedBytes = 0
+          ..totalBytes = entry.option.sizeBytes
           ..error = 'File was removed from the device.';
         changed = true;
       }
@@ -978,10 +1155,20 @@ class DownloadsProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _networkSubscription?.cancel();
-    for (final subscription in _subscriptions.values) {
-      subscription.cancel();
+    for (final id in _running.toList()) {
+      _stopRequested.add(id);
+      final entry = byId(id);
+      if (entry?.status == DownloadStatus.merging && entry != null) {
+        unawaited(FFmpegMergeService.cancelForOutput(entry.savedPath));
+      }
     }
+    for (final subscription in _subscriptions.values.toList()) {
+      unawaited(subscription.cancel());
+    }
+    _subscriptions.clear();
     super.dispose();
   }
 }

@@ -51,6 +51,8 @@ class VideoCard extends StatelessWidget {
                           fit: BoxFit.cover,
                           width: double.infinity,
                           height: 220,
+                          memCacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context))
+                              .round(),
                           placeholder: (context, url) => Container(color: context.placeholderColor, height: 220),
                           errorWidget: (context, url, error) => Container(
                             color: context.placeholderColor,
