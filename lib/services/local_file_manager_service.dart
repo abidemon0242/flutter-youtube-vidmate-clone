@@ -100,14 +100,25 @@ class LocalFileManagerService {
     return value;
   }
 
+  Future<Directory?> _findFolderIgnoreCase(String name) async {
+    final expected = name.toLowerCase();
+    await for (final item in _baseDirectory.list(followLinks: false)) {
+      if (item is Directory && item.path.split(Platform.pathSeparator).last.toLowerCase() == expected) {
+        return item;
+      }
+    }
+    return null;
+  }
+
   /// Create a custom folder
   Future<bool> createFolder(String folderName) async {
     try {
       await initialize();
       final safeName = _validatedFolderName(folderName);
       if (safeName == null || isProtectedFolder(safeName)) return false;
+      final existing = await _findFolderIgnoreCase(safeName);
       final folder = Directory('${_baseDirectory.path}/$safeName');
-      if (!folder.existsSync()) {
+      if (existing == null) {
         await folder.create(recursive: true);
         logger.i('Folder created: $folderName');
         return true;
@@ -153,8 +164,11 @@ class LocalFileManagerService {
       }
       final oldFolder = Directory('${_baseDirectory.path}/$safeOldName');
       final newFolder = Directory('${_baseDirectory.path}/$safeNewName');
+      final existingDestination = await _findFolderIgnoreCase(safeNewName);
 
-      if (oldFolder.existsSync() && await _isManagedDirectory(oldFolder) && !newFolder.existsSync()) {
+      if (oldFolder.existsSync() &&
+          await _isManagedDirectory(oldFolder) &&
+          (existingDestination == null || existingDestination.path == oldFolder.path)) {
         await oldFolder.rename(newFolder.path);
         logger.i('Folder renamed: $oldName -> $newName');
         return true;
@@ -253,7 +267,7 @@ class LocalFileManagerService {
       final basePath = await _baseDirectory.resolveSymbolicLinks();
       final sourcePath = await file.resolveSymbolicLinks();
       if (!sourcePath.startsWith('$basePath${Platform.pathSeparator}')) return null;
-      final target = Directory('${_baseDirectory.path}/$safeTarget');
+      final target = await _findFolderIgnoreCase(safeTarget) ?? Directory('${_baseDirectory.path}/$safeTarget');
       await target.create(recursive: true);
       if (!await _isManagedDirectory(target)) return null;
       final targetPath = await target.resolveSymbolicLinks();
@@ -271,9 +285,20 @@ class LocalFileManagerService {
       try {
         await file.rename(newPath);
       } on FileSystemException {
-        // Different volume: fall back to copy + delete.
-        await file.copy(newPath);
-        await file.delete();
+        // Different volume: fall back to copy + delete. If either operation
+        // fails, remove the incomplete destination and keep the source intact.
+        try {
+          await file.copy(newPath);
+          await file.delete();
+        } catch (_) {
+          try {
+            final partial = File(newPath);
+            if (await partial.exists()) await partial.delete();
+          } catch (cleanupError) {
+            logger.w('Could not remove incomplete moved file: $cleanupError');
+          }
+          rethrow;
+        }
       }
       logger.i('File moved: $filePath -> $newPath');
       return newPath;
@@ -343,15 +368,20 @@ class LocalFileManagerService {
   Future<int> getTotalStorageSize() async {
     try {
       await initialize();
-      final downloadsDirectory = Directory('${_baseDirectory.path}/Downloads');
-      if (!await downloadsDirectory.exists() || !await _isManagedDirectory(downloadsDirectory)) {
-        return 0;
-      }
-      final items = downloadsDirectory.listSync(recursive: true, followLinks: false);
+      if (!await _baseDirectory.exists()) return 0;
+      // Downloads are stored in sibling folders (Videos, Audio, Shorts and
+      // Important Shorts), and users can move them into custom Library folders.
+      // Scan the whole managed Tube Arena directory rather than only /Downloads.
+      final items = _baseDirectory.listSync(recursive: true, followLinks: false);
       int totalSize = 0;
       for (final item in items) {
-        if (item is File) {
+        if (item is! File) continue; // Do not follow symbolic links.
+        final name = item.uri.pathSegments.last;
+        if (name.startsWith('.') || _hiddenSuffixes.any(name.endsWith)) continue;
+        try {
           totalSize += item.lengthSync();
+        } on FileSystemException {
+          // A file may be removed while the storage total is being calculated.
         }
       }
       logger.i('Total storage size: ${(totalSize / (1024 * 1024)).toStringAsFixed(2)} MB');
@@ -362,22 +392,30 @@ class LocalFileManagerService {
     }
   }
 
-  /// Clear all downloads
+  /// Clear files in the app's built-in download folders. Custom Library
+  /// folders are intentionally preserved because users may keep personal
+  /// files there. The download index is removed with the managed media.
   Future<bool> clearAllDownloads() async {
     try {
       await initialize();
-      final downloadsDirectory = Directory('${_baseDirectory.path}/Downloads');
-      if (!await downloadsDirectory.exists()) return true;
-      if (!await _isManagedDirectory(downloadsDirectory)) return false;
-      final items = downloadsDirectory.listSync(followLinks: false);
-      for (final item in items) {
-        if (item is Directory) {
-          await item.delete(recursive: true);
-        } else if (item is File || item is Link) {
-          await item.delete();
+      for (final folderName in ['Downloads', 'Videos', 'Audio', 'Shorts', 'Important Shorts']) {
+        final directory = await _findFolderIgnoreCase(folderName);
+        if (directory == null) continue;
+        if (!await _isManagedDirectory(directory)) return false;
+        final items = directory.listSync(followLinks: false);
+        for (final item in items) {
+          if (item is Directory) {
+            await item.delete(recursive: true);
+          } else if (item is File || item is Link) {
+            await item.delete();
+          }
         }
       }
-      logger.i('All downloads cleared');
+      for (final indexName in ['downloads.json', 'downloads.json.tmp']) {
+        final index = File('${_baseDirectory.path}/$indexName');
+        if (await index.exists()) await index.delete();
+      }
+      logger.i('All built-in download folders cleared');
       return true;
     } catch (e) {
       logger.e('Error clearing downloads: $e');
