@@ -187,7 +187,10 @@ class YoutubeExtractionService {
   Future<List<VideoModel>> channelUploads(String channelId, {int limit = 30}) async {
     if (channelId.trim().isEmpty) return const [];
     try {
-      final uploads = await _retryRequest('YouTube channel uploads', () => _youtube.channels.getUploads(channelId).take(limit).toList());
+      final uploads = await _retryRequest(
+        'YouTube channel uploads',
+        () => _youtube.channels.getUploads(channelId).take(limit).toList(),
+      );
       return uploads.map((video) => _toModel(video, 'Subscriptions')).toList();
     } on Exception catch (error) {
       _logger.w('Channel uploads failed for $channelId: $error');
@@ -233,7 +236,10 @@ class YoutubeExtractionService {
   /// Videos related to [videoId]; an empty last page when there are none.
   Future<VideoPage> related(String videoId) async {
     try {
-      final list = await _retryRequest('YouTube related videos', () async => _youtube.videos.getRelatedVideos(await _fullVideo(videoId)));
+      final list = await _retryRequest(
+        'YouTube related videos',
+        () async => _youtube.videos.getRelatedVideos(await _fullVideo(videoId)),
+      );
       return list == null ? const VideoPage.last([]) : _relatedPage(list, videoId);
     } on Exception catch (error) {
       _logger.w('Related videos failed for $videoId: $error');
@@ -285,7 +291,10 @@ class YoutubeExtractionService {
       return cached.manifest;
     }
     try {
-      final manifest = await _retryRequest('YouTube stream manifest', () => _youtube.videos.streamsClient.getManifest(videoId));
+      final manifest = await _retryRequest(
+        'YouTube stream manifest',
+        () => _youtube.videos.streamsClient.getManifest(videoId),
+      );
       _manifestCache[videoId] = (manifest: manifest, fetchedAt: DateTime.now());
       return manifest;
     } on Exception catch (error) {
