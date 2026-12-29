@@ -1,6 +1,6 @@
 # Tube Arena
 
-[![Android CI](https://github.com/abidemon0242/flutter-youtube-vidmate-clone/actions/workflows/android-ci.yml/badge.svg?branch=fix%2Fhigh-priority-bugs)](https://github.com/abidemon0242/flutter-youtube-vidmate-clone/actions/workflows/android-ci.yml)
+[![Android CI](https://github.com/abidemon0242/flutter-youtube-vidmate-clone/actions/workflows/android-ci.yml/badge.svg?branch=main)](https://github.com/abidemon0242/flutter-youtube-vidmate-clone/actions/workflows/android-ci.yml)
 
 Tube Arena is an Android-first Flutter media app with video discovery, playback, downloads, and an offline library. It is an independent project and is not affiliated with or endorsed by YouTube or Google.
 
@@ -23,7 +23,7 @@ The current repair branch includes the following implementations. Some depend on
 
 - **Unofficial extraction is fragile:** The app uses `youtube_explode_dart`, which reverse-engineers YouTube. YouTube changes frequently break search, playback, and downloads. There is no permanent fix for this.
 - No YouTube Data API key is used or required by this project.
-- No Firebase or Google app sign-in is implemented. Local subscriptions are not access to a user's private YouTube subscriptions.
+- Firebase authentication supports anonymous guest sessions, Google sign-in, and passwordless email-link sign-in when Firebase configuration and matching Android OAuth signing fingerprints are valid. Local subscriptions are not access to a user's private YouTube subscriptions.
 - Trending and Shorts discovery are search-derived, not official YouTube feeds.
 - Automatic bitrate adaptation based on measured throughput and configurable advanced prebuffering are not implemented.
 - Persistent automatic offline caching is not implemented; explicit downloads are separate from temporary playback buffering.
@@ -52,6 +52,8 @@ flutter build apk --release --split-per-abi
 ### Release signing
 
 Release signing can use `android/key.properties` with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, or the `TUBE_ARENA_KEYSTORE_PATH`, `TUBE_ARENA_KEYSTORE_PASSWORD`, `TUBE_ARENA_KEY_ALIAS`, and `TUBE_ARENA_KEY_PASSWORD` environment variables.
+
+The GitHub Actions workflow requires these repository secrets: `TUBE_ARENA_KEYSTORE_BASE64`, `TUBE_ARENA_KEYSTORE_PASSWORD`, `TUBE_ARENA_KEY_ALIAS`, and `TUBE_ARENA_KEY_PASSWORD`. The base64 secret contains the private JKS/PKCS12 keystore. The workflow decodes it only into runner temporary storage. When any secret is missing, release APK build/upload steps are skipped; no debug-signed artifact is uploaded under a release name.
 
 Never commit keystores, signing properties, API credentials, or private configuration. A debug-signed APK is for testing only and is not suitable for publishing as a trusted production update.
 
