@@ -45,6 +45,6 @@ Record device model, Android version, app commit, and test date.
 
 - Live extraction can fail due to upstream changes, regional restrictions, or rate limiting.
 - Search-derived Trending and Shorts are not official YouTube feeds.
-- Firebase/Google sign-in, private YouTube subscription access, measured-throughput ABR, persistent automatic offline caching, and actual in-player ad interception are not implemented.
+- Private YouTube subscription access, measured-throughput adaptive bitrate streaming, persistent automatic offline caching, and actual in-player ad interception are not implemented. Firebase supports guest sessions, Google sign-in, and passwordless email-link sign-in when correctly configured.
 - No Redmi 12 / Android 15 / HyperOS physical-device test is currently confirmed.
 - Audio codec and FFmpeg runtime behavior must be verified on Android hardware.
