@@ -46,8 +46,8 @@ jobs:
 
       - name: Inspect Dart formatter output
         run: |
-          dart format --line-length 120 lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart
-          git diff -- lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart
+          dart format --line-length 120 lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart lib/services/youtube_extraction_service.dart
+          git diff -- lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart lib/services/youtube_extraction_service.dart
 
       - name: Check formatting
         run: dart format --line-length 120 --output=none --set-exit-if-changed lib test
