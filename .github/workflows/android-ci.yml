@@ -44,17 +44,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Capture formatter corrections for the PR
-        run: |
-          dart format --line-length 120 lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart
-          git diff -- lib/app.dart lib/ui/screens/home_screen.dart lib/ui/screens/search_screen.dart test/search_screen_test.dart > formatter-corrections.patch
-
-      - name: Upload formatter corrections
-        uses: actions/upload-artifact@v7
-        with:
-          name: formatter-corrections
-          path: formatter-corrections.patch
-
       - name: Check formatting
         run: dart format --line-length 120 --output=none --set-exit-if-changed lib test
 
