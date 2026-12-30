@@ -7,9 +7,7 @@ import 'package:tube_arena/ui/screens/search_screen.dart';
 
 void main() {
   testWidgets('search uses a full screen instead of a popup dialog', (tester) async {
-    final repository = FeedRepository.withSearch(
-      (query, {category = 'All'}) async => VideoPage.last(const []),
-    );
+    final repository = FeedRepository.withSearch((query, {category = 'All'}) async => VideoPage.last(const []));
 
     await tester.pumpWidget(
       Provider<FeedRepository>.value(

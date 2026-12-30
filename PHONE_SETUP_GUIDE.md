@@ -14,7 +14,7 @@ The separate emulator smoke test checks whether the generated APK installs and l
 
 ## Option 2: Build on a computer
 
-Install Flutter 3.50 (3.47 or newer), JDK 17 and the Android SDK, then run:
+Install Flutter 3.50 (3.47 or newer), JDK 21 and the Android SDK, then run:
 
 ```bash
 flutter doctor

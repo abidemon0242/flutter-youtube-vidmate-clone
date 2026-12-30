@@ -43,9 +43,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final query = _controller.text.trim();
     if (query.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a video title or channel name.')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a video title or channel name.')));
       return;
     }
     FocusScope.of(context).unfocus();
@@ -77,11 +75,7 @@ class _SearchScreenState extends State<SearchScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: IconButton(
-            tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: _goBack,
-          ),
+          leading: IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: _goBack),
           titleSpacing: 0,
           title: TextField(
             controller: _controller,
@@ -106,11 +100,7 @@ class _SearchScreenState extends State<SearchScreen> {
               },
               icon: const Icon(Icons.close_rounded),
             ),
-            IconButton(
-              tooltip: 'Search',
-              onPressed: _search,
-              icon: const Icon(Icons.search_rounded),
-            ),
+            IconButton(tooltip: 'Search', onPressed: _search, icon: const Icon(Icons.search_rounded)),
           ],
         ),
         body: _results == null
@@ -122,10 +112,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return _failure(
-                      snapshot.error.toString(),
-                      onRetry: () => _search(),
-                    );
+                    return _failure(snapshot.error.toString(), onRetry: () => _search());
                   }
                   final result = snapshot.data;
                   if (result == null) {
@@ -224,10 +211,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 padding: const EdgeInsets.only(top: 8),
                 child: result.feed.isLoading
                     ? const CircularProgressIndicator()
-                    : OutlinedButton(
-                        onPressed: result.feed.loadMore,
-                        child: const Text('Load more'),
-                      ),
+                    : OutlinedButton(onPressed: result.feed.loadMore, child: const Text('Load more')),
               ),
             ),
         ],

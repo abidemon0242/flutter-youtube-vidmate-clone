@@ -33,7 +33,7 @@ The current repair branch includes the following implementations. Some depend on
 
 ## Build locally
 
-Requirements: Flutter 3.50.1 (stable), Dart version bundled with that Flutter release, and JDK 17.
+Requirements: Flutter 3.50.1 (stable), Dart version bundled with that Flutter release, and JDK 21. Android sources still target Java 17 bytecode.
 
 ```bash
 flutter pub get

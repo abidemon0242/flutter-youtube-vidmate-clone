@@ -11,7 +11,7 @@ Thanks for taking an interest in the project. Contributions should be focused, t
 
 ## Development setup
 
-Use Flutter 3.50.1 stable and JDK 17. Run:
+Use Flutter 3.50.1 stable and JDK 21. Android source/target compatibility remains Java 17. Run:
 
 ```bash
 flutter pub get

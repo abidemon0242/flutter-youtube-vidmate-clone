@@ -201,7 +201,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_selected.remove(video.id) == null) _selected[video.id] = video;
   });
 
-
   void _clearSearch() {
     _query = '';
     _reload();
@@ -699,7 +698,9 @@ class _HomeScreenState extends State<HomeScreen> {
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
               title: Text(isGuest ? 'Guest account' : (user?.email ?? 'Signed-in account')),
-              subtitle: Text(isGuest ? 'Your session is temporary until you link an account.' : 'Your account is connected.'),
+              subtitle: Text(
+                isGuest ? 'Your session is temporary until you link an account.' : 'Your account is connected.',
+              ),
             ),
             if (isGuest) ...[
               ListTile(
